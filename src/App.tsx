@@ -12,7 +12,6 @@ import {
 } from 'lucide-react';
 import { LeftControlPanel } from './components/LeftControlPanel';
 import { OneTapReportModal } from './components/OneTapReportModal';
-import { RightReportFeed } from './components/RightReportFeed';
 import { TacticalMap } from './components/TacticalMap';
 import { getPendingSyncItems } from './db/offlineDb';
 import {
@@ -66,7 +65,7 @@ export function App() {
   const [volcanoStatus, setVolcanoStatus] = useState<VolcanoStatus>(DEFAULT_VOLCANO_STATUS);
   const [hazardZones, setHazardZones] = useState<HazardZoneRecord[]>([]);
   const [roadReports, setRoadReports] = useState<RoadReport[]>([]);
-  const [pendingSyncCount, setPendingSyncCount] = useState<number>(0);
+  const [, setPendingSyncCount] = useState<number>(0);
 
   // Dynamic Safe-Routing state
   const [gpsOriginPoint, setGpsOriginPoint] = useState<TacticalPoint | null>(null);
