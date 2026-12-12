@@ -912,17 +912,24 @@ export function EvacuationPage({
           <div
             role="tablist"
             aria-label="Bagian evakuasi"
-            className="mt-3 grid grid-cols-2 gap-2"
+            className="relative mt-3 grid grid-cols-2 rounded-xl border border-cmd-steel bg-cmd-well p-1"
           >
+            <span
+              aria-hidden="true"
+              style={{
+                transform: `translateX(${desktopTab === 'points' ? '100%' : '0%'})`,
+              }}
+              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            />
             <button
               type="button"
               role="tab"
               aria-selected={desktopTab === 'routes'}
               onClick={() => setDesktopTab('routes')}
-              className={`min-h-[48px] rounded-md border px-3 text-[16px] font-bold transition-opacity duration-150 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
+              className={`relative z-10 min-h-[48px] rounded-lg px-3 text-[16px] font-bold transition-colors duration-200 active:scale-95 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
                 desktopTab === 'routes'
-                  ? 'border-cmd-navy bg-cmd-navy text-cmd-ivory'
-                  : 'border-cmd-steel bg-cmd-ivory text-ink-primary hover:opacity-90'
+                  ? 'text-cmd-ivory'
+                  : 'text-ink-primary hover:text-cmd-navy'
               }`}
             >
               Rute Aman
@@ -932,10 +939,10 @@ export function EvacuationPage({
               role="tab"
               aria-selected={desktopTab === 'points'}
               onClick={() => setDesktopTab('points')}
-              className={`min-h-[48px] rounded-md border px-3 text-[16px] font-bold transition-opacity duration-150 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
+              className={`relative z-10 min-h-[48px] rounded-lg px-3 text-[16px] font-bold transition-colors duration-200 active:scale-95 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
                 desktopTab === 'points'
-                  ? 'border-cmd-navy bg-cmd-navy text-cmd-ivory'
-                  : 'border-cmd-steel bg-cmd-ivory text-ink-primary hover:opacity-90'
+                  ? 'text-cmd-ivory'
+                  : 'text-ink-primary hover:text-cmd-navy'
               }`}
             >
               Titik Evakuasi ({pointsState.points.length})
@@ -1002,21 +1009,28 @@ export function EvacuationPage({
                   </button>
                 </div>
 
-                {/* 2 Tab di dalam popup */}
+                {/* 2 Tab di dalam popup dengan liquid indicator */}
                 <div
                   role="tablist"
                   aria-label="Tab evakuasi mobile"
-                  className="grid grid-cols-2 gap-1.5 rounded-xl border border-cmd-steel bg-cmd-well p-1"
+                  className="relative grid grid-cols-2 rounded-xl border border-cmd-steel bg-cmd-well p-1"
                 >
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      transform: `translateX(${mobileSheet === 'points' ? '100%' : '0%'})`,
+                    }}
+                    className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                  />
                   <button
                     type="button"
                     role="tab"
                     aria-selected={mobileSheet === 'routes'}
                     onClick={() => setMobileSheet('routes')}
-                    className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 text-[14px] font-bold transition-all duration-200 ease-out focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
+                    className={`relative z-10 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 text-[14px] font-bold transition-colors duration-200 active:scale-95 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
                       mobileSheet === 'routes'
-                        ? 'bg-cmd-navy text-cmd-ivory'
-                        : 'text-ink-primary hover:bg-cmd-ivory'
+                        ? 'text-cmd-ivory'
+                        : 'text-ink-primary hover:text-cmd-navy'
                     }`}
                   >
                     <Navigation className="h-4 w-4" aria-hidden="true" />
@@ -1027,10 +1041,10 @@ export function EvacuationPage({
                     role="tab"
                     aria-selected={mobileSheet === 'points'}
                     onClick={() => setMobileSheet('points')}
-                    className={`inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 text-[14px] font-bold transition-all duration-200 ease-out focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
+                    className={`relative z-10 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 text-[14px] font-bold transition-colors duration-200 active:scale-95 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
                       mobileSheet === 'points'
-                        ? 'bg-cmd-navy text-cmd-ivory'
-                        : 'text-ink-primary hover:bg-cmd-ivory'
+                        ? 'text-cmd-ivory'
+                        : 'text-ink-primary hover:text-cmd-navy'
                     }`}
                   >
                     <MapPin className="h-4 w-4" aria-hidden="true" />

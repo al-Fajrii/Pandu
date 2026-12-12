@@ -436,6 +436,15 @@ export function App() {
     return mapCenter;
   }, [activeRoute, mapCenter]);
 
+  const activeMobileDockIndex =
+    activeView === 'evakuasi'
+      ? 1
+      : mobileSheet === 'controls'
+        ? 2
+        : mobileSheet === 'reports'
+          ? 3
+          : 0;
+
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#F0EFE0] text-[#162238] select-none">
       {/* FULL-WIDTH DOCKED TOP TACTICAL HEADER BAR (mobile-first) */}
@@ -536,21 +545,28 @@ export function App() {
             {dateTimeWib}
           </div>
 
-          {/* Navigasi Peta / Evakuasi Desktop (Mobile ada di bottom bar) */}
+          {/* Navigasi Peta / Evakuasi Desktop dengan sliding liquid indicator */}
           <div
             role="tablist"
             aria-label="Tampilan utama Pandu"
-            className="hidden lg:inline-flex items-center gap-1 rounded-lg border border-cmd-steel bg-cmd-well p-1"
+            className="relative hidden lg:grid grid-cols-2 items-center rounded-xl border border-cmd-steel bg-cmd-well p-1"
           >
+            <span
+              aria-hidden="true"
+              style={{
+                transform: `translateX(${activeView === 'evakuasi' ? '100%' : '0%'})`,
+              }}
+              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            />
             <button
               type="button"
               role="tab"
               aria-selected={activeView === 'peta'}
               onClick={() => setActiveView('peta')}
-              className={`tactical-focus cursor-pointer min-h-[36px] px-3.5 rounded-md text-[14px] font-bold transition-all duration-200 ease-out ${
+              className={`relative z-10 tactical-focus cursor-pointer min-h-[36px] px-4 rounded-lg text-[14px] font-bold transition-colors duration-200 active:scale-95 ${
                 activeView === 'peta'
-                  ? 'bg-cmd-navy text-cmd-ivory'
-                  : 'text-ink-primary hover:bg-cmd-ivory'
+                  ? 'text-cmd-ivory'
+                  : 'text-ink-primary hover:text-cmd-navy'
               }`}
             >
               Peta
@@ -560,10 +576,10 @@ export function App() {
               role="tab"
               aria-selected={activeView === 'evakuasi'}
               onClick={() => setActiveView('evakuasi')}
-              className={`tactical-focus cursor-pointer min-h-[36px] px-3.5 rounded-md text-[14px] font-bold transition-all duration-200 ease-out ${
+              className={`relative z-10 tactical-focus cursor-pointer min-h-[36px] px-4 rounded-lg text-[14px] font-bold transition-colors duration-200 active:scale-95 ${
                 activeView === 'evakuasi'
-                  ? 'bg-cmd-navy text-cmd-ivory'
-                  : 'text-ink-primary hover:bg-cmd-ivory'
+                  ? 'text-cmd-ivory'
+                  : 'text-ink-primary hover:text-cmd-navy'
               }`}
             >
               Evakuasi
@@ -756,98 +772,12 @@ export function App() {
           </div>
         )}
 
-        {/* MOBILE FLOATING BOTTOM NAVIGATION (< lg, >= 48px targets) */}
-        <nav
-          aria-label="Navigasi taktis mobile PANDU"
-          className="lg:hidden pointer-events-none fixed inset-x-3 bottom-3 z-30 flex flex-col gap-2"
-        >
-          {isSar && (
-            <button
-              type="button"
-              onClick={() => { setMobileSheet('none'); setIsCreateReportOpen(true); }}
-              className="pointer-events-auto tactical-focus cursor-pointer w-full min-h-[48px] px-4 rounded-full bg-cmd-navy hover:opacity-90 text-cmd-ivory font-bold text-[14px] uppercase tracking-wider flex items-center justify-center gap-2 transition-all duration-200 ease-out"
-            >
-              <AlertOctagon className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Buat Laporan Lapangan</span>
-            </button>
-          )}
-
-          <div className="pointer-events-auto grid grid-cols-4 items-center gap-1.5 rounded-2xl border border-cmd-steel bg-cmd-ivory p-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                setActiveView('peta');
-                setMobileSheet('none');
-              }}
-              aria-label="Peta"
-              title="Peta"
-              aria-pressed={activeView === 'peta' && mobileSheet === 'none'}
-              className={`tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 ease-out ${
-                activeView === 'peta' && mobileSheet === 'none'
-                  ? 'bg-cmd-navy text-cmd-ivory'
-                  : 'bg-cmd-well text-ink-primary hover:bg-cmd-ivory'
-              }`}
-            >
-              <MapIcon className="h-5 w-5" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMobileSheet('none');
-                setActiveView('evakuasi');
-              }}
-              aria-label="Evakuasi"
-              title="Evakuasi"
-              aria-pressed={false}
-              className="tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 ease-out bg-cmd-well text-ink-primary hover:bg-cmd-ivory"
-            >
-              <Navigation className="h-5 w-5" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
-                setMobileSheet((prev) => (prev === 'controls' ? 'none' : 'controls'))
-              }
-              aria-label="Kontrol Peta"
-              title="Kontrol Peta"
-              aria-expanded={mobileSheet === 'controls'}
-              className={`tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 ease-out ${
-                mobileSheet === 'controls'
-                  ? 'bg-cmd-navy text-cmd-ivory'
-                  : 'bg-cmd-well text-ink-primary hover:bg-cmd-ivory'
-              }`}
-            >
-              <SlidersHorizontal className="h-5 w-5" aria-hidden="true" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMobileSheet((prev) => (prev === 'reports' ? 'none' : 'reports'))}
-              aria-label="Laporan Lapangan"
-              title="Laporan Lapangan"
-              aria-expanded={mobileSheet === 'reports'}
-              className={`relative tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 ease-out ${
-                mobileSheet === 'reports'
-                  ? 'bg-cmd-navy text-cmd-ivory'
-                  : 'bg-cmd-well text-ink-primary hover:bg-cmd-ivory'
-              }`}
-            >
-              <Radio className="h-5 w-5" aria-hidden="true" />
-              <span className="absolute top-1.5 right-2 min-w-[18px] h-[18px] px-1 rounded-full bg-cmd-navy text-[11px] font-mono font-bold leading-[18px] text-center tabular-telemetry text-cmd-ivory">
-                {fieldReports.filter((r) => !r.resolvedAt).length}
-              </span>
-            </button>
-          </div>
-        </nav>
-
         {/* Quick Mobile Squad Nav Floating Pill when navigating */}
         {isSquadNavigating && (
           <button
             type="button"
             onClick={handleToggleSquadNavigation}
-            className="lg:hidden tactical-focus cursor-pointer absolute right-3 bottom-24 z-30 min-h-[48px] px-4 rounded-full bg-safe-emerald text-ink-primary font-bold text-[14px] uppercase tracking-wider flex items-center gap-1.5 transition-all duration-200 ease-out"
+            className="lg:hidden tactical-focus cursor-pointer absolute right-3 bottom-24 z-30 min-h-[48px] px-4 rounded-full bg-safe-emerald text-ink-primary font-bold text-[14px] uppercase tracking-wider flex items-center gap-1.5 transition-all duration-200 ease-out active:scale-95"
           >
             <Navigation className="h-4 w-4" aria-hidden="true" />
             <span>Stop Nav</span>
@@ -856,35 +786,121 @@ export function App() {
       </main>
       )}
 
-      {/* Mobile floating bottom bar when viewing Evakuasi */}
-      {activeView === 'evakuasi' && (
-        <nav
-          aria-label="Navigasi mobile evakuasi PANDU"
-          className="lg:hidden fixed inset-x-3 bottom-3 z-30 rounded-2xl border border-cmd-steel bg-cmd-ivory p-1.5"
-        >
-          <div className="grid grid-cols-2 gap-1.5">
-            <button
-              type="button"
-              onClick={() => setActiveView('peta')}
-              aria-label="Peta"
-              title="Peta"
-              className="tactical-focus cursor-pointer min-h-[48px] rounded-xl bg-cmd-well text-ink-primary hover:bg-cmd-ivory flex items-center justify-center transition-all duration-200 ease-out"
+      {/* UNIFIED MOBILE FLOATING LIQUID DOCK (< lg, selalu tampil 4 ikon di Peta & Evakuasi) */}
+      <nav
+        aria-label="Navigasi taktis mobile PANDU"
+        className="lg:hidden pointer-events-none fixed inset-x-3 bottom-3 z-30 flex flex-col gap-2"
+      >
+        {isSar && activeView === 'peta' && (
+          <button
+            type="button"
+            onClick={() => { setMobileSheet('none'); setIsCreateReportOpen(true); }}
+            className="pointer-events-auto tactical-focus cursor-pointer w-full min-h-[48px] px-4 rounded-full bg-cmd-navy hover:opacity-90 text-cmd-ivory font-bold text-[14px] uppercase tracking-wider flex items-center justify-center gap-2 transition-all duration-200 ease-out active:scale-95"
+          >
+            <AlertOctagon className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Buat Laporan Lapangan</span>
+          </button>
+        )}
+
+        <div className="pointer-events-auto relative grid grid-cols-4 items-center rounded-2xl border border-cmd-steel bg-cmd-ivory/95 p-1.5 backdrop-blur-sm">
+          <span
+            aria-hidden="true"
+            style={{
+              transform: `translateX(${activeMobileDockIndex * 100}%)`,
+            }}
+            className="pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 w-[calc(25%-3px)] rounded-xl bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView('peta');
+              setMobileSheet('none');
+            }}
+            aria-label="Peta"
+            title="Peta"
+            aria-pressed={activeMobileDockIndex === 0}
+            className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
+              activeMobileDockIndex === 0
+                ? 'text-cmd-ivory scale-105'
+                : 'text-ink-primary hover:text-cmd-navy'
+            }`}
+          >
+            <MapIcon className="h-5 w-5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileSheet('none');
+              setActiveView('evakuasi');
+            }}
+            aria-label="Evakuasi"
+            title="Evakuasi"
+            aria-pressed={activeMobileDockIndex === 1}
+            className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
+              activeMobileDockIndex === 1
+                ? 'text-cmd-ivory scale-105'
+                : 'text-ink-primary hover:text-cmd-navy'
+            }`}
+          >
+            <Navigation className="h-5 w-5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (activeView !== 'peta') {
+                setActiveView('peta');
+                setMobileSheet('controls');
+              } else {
+                setMobileSheet((prev) => (prev === 'controls' ? 'none' : 'controls'));
+              }
+            }}
+            aria-label="Kontrol Peta"
+            title="Kontrol Peta"
+            aria-expanded={activeMobileDockIndex === 2}
+            className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
+              activeMobileDockIndex === 2
+                ? 'text-cmd-ivory scale-105'
+                : 'text-ink-primary hover:text-cmd-navy'
+            }`}
+          >
+            <SlidersHorizontal className="h-5 w-5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (activeView !== 'peta') {
+                setActiveView('peta');
+                setMobileSheet('reports');
+              } else {
+                setMobileSheet((prev) => (prev === 'reports' ? 'none' : 'reports'));
+              }
+            }}
+            aria-label="Laporan Lapangan"
+            title="Laporan Lapangan"
+            aria-expanded={activeMobileDockIndex === 3}
+            className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
+              activeMobileDockIndex === 3
+                ? 'text-cmd-ivory scale-105'
+                : 'text-ink-primary hover:text-cmd-navy'
+            }`}
+          >
+            <Radio className="h-5 w-5" aria-hidden="true" />
+            <span
+              className={`absolute top-1.5 right-2 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-mono font-bold leading-[18px] text-center tabular-telemetry transition-colors duration-200 ${
+                activeMobileDockIndex === 3
+                  ? 'bg-cmd-ivory text-cmd-navy'
+                  : 'bg-cmd-navy text-cmd-ivory'
+              }`}
             >
-              <MapIcon className="h-5 w-5" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('evakuasi')}
-              aria-label="Evakuasi"
-              title="Evakuasi"
-              aria-pressed="true"
-              className="tactical-focus cursor-pointer min-h-[48px] rounded-xl bg-cmd-navy text-cmd-ivory flex items-center justify-center transition-all duration-200 ease-out"
-            >
-              <Navigation className="h-5 w-5" aria-hidden="true" />
-            </button>
-          </div>
-        </nav>
-      )}
+              {fieldReports.filter((r) => !r.resolvedAt).length}
+            </span>
+          </button>
+        </div>
+      </nav>
 
       {/* ONE-TAP REPORT MODAL */}
       <OneTapReportModal
