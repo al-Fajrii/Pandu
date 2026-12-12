@@ -727,15 +727,15 @@ export function App() {
           )}
         </div>
 
-        {/* MOBILE SLIDE-UP DRAWER SHEET (< lg) */}
+        {/* MOBILE SLIDE-UP DRAWER SHEET (< lg, di bawah header dan di atas floating dock) */}
         {mobileSheet !== 'none' && (
           <div
-            className="lg:hidden fixed inset-0 z-40 flex flex-col justify-end bg-ink-primary/70 transition-opacity duration-200 ease-out"
+            className="lg:hidden absolute inset-0 z-20 flex flex-col justify-end bg-ink-primary/45 px-3 pt-2 pb-[84px] transition-opacity duration-200 ease-out"
             onClick={(e) => {
               if (e.target === e.currentTarget) setMobileSheet('none');
             }}
           >
-            <div className="w-full h-[76vh] max-h-[680px] transition-transform duration-200 ease-out">
+            <div className="w-full max-h-full h-[68vh] rounded-2xl overflow-hidden animate-sheet-slide">
               {mobileSheet === 'controls' ? (
                 <LeftControlPanel
                   volcanoStatus={volcanoStatus}

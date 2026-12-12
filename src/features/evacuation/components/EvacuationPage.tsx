@@ -986,7 +986,7 @@ export function EvacuationPage({
           {mobileSheet !== 'closed' ? (
             <section
               aria-label="Detail evakuasi mobile"
-              className="pointer-events-auto w-full max-h-[62vh] flex flex-col rounded-2xl border border-cmd-steel bg-cmd-well overflow-hidden transition-all duration-200 ease-out"
+              className="pointer-events-auto w-full max-h-[62vh] flex flex-col rounded-2xl border border-cmd-steel bg-cmd-well overflow-hidden animate-sheet-slide"
             >
               <div className="p-3 border-b border-cmd-steel bg-cmd-ivory space-y-2.5 shrink-0">
                 <div className="flex items-start justify-between gap-2">
