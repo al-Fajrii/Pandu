@@ -7,16 +7,20 @@ import volcanoStatusMockJson from '../../mocks/magma/volcano-status.json';
 import volcanoVarMerapiMockJson from '../../mocks/magma/volcano-var-merapi.json';
 import {
   mapMagmaVarDetailToStatus,
+  mapMagmaVarListToVolcanoSummaries,
   mapMagmaVolcanoToStatus,
+  mapValidatedZonesToHazardRecords,
   resolveMagmaMockMode,
   validateExistingHazardZones,
   validateExistingVolcanoStatus,
+  validateHazardZonePayload,
   validateMagmaGroundMovementLatestResponse,
   validateMagmaMyLocationResponse,
   validateMagmaPressReleaseResponse,
   validateMagmaVarDetailResponse,
   validateMagmaVarListResponse,
   validateMagmaVolcanoListStatusResponse,
+  validateVolcanoSummaryList,
   type MagmaGroundMovementLatestReport,
   type MagmaMyLocationResponse,
   type MagmaPressReleaseItem,
@@ -39,6 +43,7 @@ import type {
   RoadReport,
   TacticalPoint,
   VolcanoStatus,
+  VolcanoSummary,
 } from '../types/tactical';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '';
@@ -581,6 +586,53 @@ function buildSimulatedVolcanoStatus(now: Date = new Date()): VolcanoStatus {
   };
 }
 
+function buildSimulatedVolcanoSummaries(now: Date): VolcanoSummary[] {
+  const list = validateMagmaVarListResponse(volcanoListMockJson);
+  if (!list) return [];
+  return mapMagmaVarListToVolcanoSummaries(list, now);
+}
+
+function normalizeVolcanoSummariesPayload(raw: unknown): VolcanoSummary[] | null {
+  if (Array.isArray(raw)) {
+    return validateVolcanoSummaryList(raw);
+  }
+  if (typeof raw !== 'object' || raw === null) {
+    return null;
+  }
+  const root = raw as Record<string, unknown>;
+  if (!Array.isArray(root.data)) {
+    return null;
+  }
+  return validateVolcanoSummaryList(root.data);
+}
+
+export async function fetchVolcanoSummaryList(isOffline: boolean): Promise<{
+  volcanoes: VolcanoSummary[];
+  isSimulated: boolean;
+}> {
+  const useMock = resolveMagmaMockMode();
+  if (!isOffline && !useMock) {
+    try {
+      const raw = await fetchJsonWithTimeout<unknown>(`${API_BASE_URL}/api/magma/volcanoes`);
+      const validated = normalizeVolcanoSummariesPayload(raw);
+      if (validated) {
+        const isSimulated =
+          typeof raw === 'object' &&
+          raw !== null &&
+          (raw as { isSimulated?: unknown }).isSimulated === true;
+        return { volcanoes: validated, isSimulated };
+      }
+    } catch {
+      // Pertahankan data simulasi bila endpoint daftar gunung api belum tersedia
+    }
+  }
+
+  return {
+    volcanoes: buildSimulatedVolcanoSummaries(new Date()),
+    isSimulated: true,
+  };
+}
+
 export async function fetchVolcanoStatus(isOffline: boolean): Promise<{
   status: VolcanoStatus;
   fromLiveApi: boolean;
@@ -652,6 +704,33 @@ export async function checkMagmaLocationAwareness(
   };
 }
 
+function normalizeHazardZonesPayload(raw: unknown): HazardZoneRecord[] | null {
+  if (Array.isArray(raw)) {
+    return validateExistingHazardZones(raw);
+  }
+  if (typeof raw !== 'object' || raw === null) {
+    return null;
+  }
+
+  const root = raw as Record<string, unknown>;
+  const container =
+    root.records !== undefined
+      ? root
+      : typeof root.data === 'object' && root.data !== null
+        ? (root.data as Record<string, unknown>)
+        : null;
+
+  if (!container || !Array.isArray(container.records)) {
+    return null;
+  }
+
+  const records = validateHazardZonePayload({ data: container.records });
+  if (!records) {
+    return null;
+  }
+  return mapValidatedZonesToHazardRecords(records);
+}
+
 export async function fetchHazardZones(isOffline: boolean): Promise<{
   zones: HazardZoneRecord[];
   source: 'api' | 'cache' | 'mock';
@@ -659,8 +738,8 @@ export async function fetchHazardZones(isOffline: boolean): Promise<{
   const useMock = resolveMagmaMockMode();
   if (!isOffline && !useMock) {
     try {
-      const raw = await fetchJsonWithTimeout<unknown>(`${API_BASE_URL}/api/magma/hazards`);
-      const validated = validateExistingHazardZones(raw);
+      const raw = await fetchJsonWithTimeout<unknown>(`${API_BASE_URL}/api/hazard-zones`);
+      const validated = normalizeHazardZonesPayload(raw);
       if (validated) {
         await saveHazardZonesCache(validated);
         return { zones: validated, source: 'api' };

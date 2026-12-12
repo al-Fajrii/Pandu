@@ -3,12 +3,11 @@ import * as turf from '@turf/turf';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection, Geometry } from 'geojson';
-import { Crosshair, Info, Minus, Plus, ShieldAlert, TriangleAlert, X } from 'lucide-react';
+import { Crosshair, Info, Minus, Mountain, Plus, ShieldAlert, TriangleAlert, X } from 'lucide-react';
 import { getMerapiOsmRoadGeoJson } from '../data/merapiOsmRoadGraph';
 import type { MagmaMyLocationResponse } from '../features/hazard-map/server.ts';
 import { MAP_TOKENS, ZONE_PAINT_SPECS } from '../features/hazard-map/tokens.ts';
 import {
-  MERAPI_PEAK_COORDS,
   checkMagmaLocationAwareness,
   loadSimulatedMagmaBulletins,
 } from '../services/magmaService';
@@ -18,6 +17,7 @@ import type {
   LayerVisibility,
   RoadReport,
   TacticalPoint,
+  VolcanoSummary,
 } from '../types/tactical';
 
 interface TacticalMapProps {
@@ -25,6 +25,8 @@ interface TacticalMapProps {
   roadReports: RoadReport[];
   tacticalPoints: TacticalPoint[];
   activeRoute: EvacuationRouteResult | null;
+  volcanoes: VolcanoSummary[];
+  volcanoesAreSimulated: boolean;
   layers: LayerVisibility;
   flyToTarget: { coordinates: [number, number]; zoom?: number; nonce: number } | null;
   selectedReportId: string | null;
@@ -41,38 +43,60 @@ const EMPTY_FC: FeatureCollection<Geometry> = {
   features: [],
 };
 
-function buildVolcanoRadarRingsGeoJson(): FeatureCollection<Geometry> {
+const RADAR_RADII_BY_STATUS: Record<1 | 2 | 3 | 4, number[]> = {
+  1: [1.5],
+  2: [1.5, 3],
+  3: [1.5, 3, 5],
+  4: [1.5, 3, 5, 7.5],
+};
+
+function buildVolcanoRadarRingsGeoJson(
+  volcanoes: VolcanoSummary[]
+): FeatureCollection<Geometry> {
   const features: FeatureCollection<Geometry>['features'] = [];
-  for (const radiusKm of [1.5, 3, 5, 7.5]) {
-    const circlePoly = turf.circle(MERAPI_PEAK_COORDS, radiusKm, {
-      steps: 72,
-      units: 'kilometers',
-    });
-    const ringLine = turf.polygonToLine(circlePoly);
-    if (ringLine.type === 'Feature') {
-      ringLine.properties = {
-        radiusKm,
-        isKrb3Boundary: radiusKm === 5,
-      };
-      features.push(ringLine);
+
+  for (const volcano of volcanoes) {
+    const radii = RADAR_RADII_BY_STATUS[volcano.statusCode];
+    const center = volcano.coordinates;
+
+    for (const radiusKm of radii) {
+      const circlePoly = turf.circle(center, radiusKm, {
+        steps: 72,
+        units: 'kilometers',
+      });
+      const ringLine = turf.polygonToLine(circlePoly);
+      if (ringLine.type === 'Feature') {
+        ringLine.properties = {
+          volcanoCode: volcano.code,
+          statusCode: volcano.statusCode,
+          radiusKm,
+          isKrb3Boundary: radiusKm === 5,
+        };
+        features.push(ringLine);
+      }
+    }
+
+    if (volcano.statusCode >= 3) {
+      const outerKm = radii[radii.length - 1] ?? 5;
+      const north = turf.destination(turf.point(center), outerKm, 0, { units: 'kilometers' });
+      const south = turf.destination(turf.point(center), outerKm, 180, { units: 'kilometers' });
+      const east = turf.destination(turf.point(center), outerKm, 90, { units: 'kilometers' });
+      const west = turf.destination(turf.point(center), outerKm, 270, { units: 'kilometers' });
+
+      features.push(
+        turf.lineString([north.geometry.coordinates, south.geometry.coordinates], {
+          volcanoCode: volcano.code,
+          statusCode: volcano.statusCode,
+          isKrb3Boundary: false,
+        }),
+        turf.lineString([west.geometry.coordinates, east.geometry.coordinates], {
+          volcanoCode: volcano.code,
+          statusCode: volcano.statusCode,
+          isKrb3Boundary: false,
+        })
+      );
     }
   }
-
-  const north = turf.destination(turf.point(MERAPI_PEAK_COORDS), 7.5, 0, { units: 'kilometers' });
-  const south = turf.destination(turf.point(MERAPI_PEAK_COORDS), 7.5, 180, { units: 'kilometers' });
-  const east = turf.destination(turf.point(MERAPI_PEAK_COORDS), 7.5, 90, { units: 'kilometers' });
-  const west = turf.destination(turf.point(MERAPI_PEAK_COORDS), 7.5, 270, { units: 'kilometers' });
-
-  features.push(
-    turf.lineString([north.geometry.coordinates, south.geometry.coordinates], {
-      axis: 'NS',
-      isKrb3Boundary: false,
-    }),
-    turf.lineString([west.geometry.coordinates, east.geometry.coordinates], {
-      axis: 'WE',
-      isKrb3Boundary: false,
-    })
-  );
 
   return {
     type: 'FeatureCollection',
@@ -111,6 +135,21 @@ function createPopupDom(title: string, lines: string[]): HTMLElement {
   }
 
   return container;
+}
+
+function shortVolcanoName(name: string): string {
+  return name.replace(/^Gunung\s+/i, '').toUpperCase();
+}
+
+function buildVolcanoPopupLines(volcano: VolcanoSummary): string[] {
+  const [lng, lat] = volcano.coordinates;
+  return [
+    `Status: ${volcano.alertLevel}`,
+    `Provinsi: ${volcano.province}`,
+    `Elevasi: ${volcano.elevationM.toLocaleString('id-ID')} m`,
+    `Koordinat: ${lat.toFixed(4)}, ${lng.toFixed(4)}`,
+    `Pembaruan: ${formatTimeWib(volcano.updatedAt)}`,
+  ];
 }
 
 function createWarningTriangleElement(): SVGSVGElement {
@@ -321,7 +360,7 @@ function ensureTacticalLayers(map: maplibregl.Map): void {
   if (!map.getSource('volcanic-radar-rings-source')) {
     map.addSource('volcanic-radar-rings-source', {
       type: 'geojson',
-      data: buildVolcanoRadarRingsGeoJson(),
+      data: buildVolcanoRadarRingsGeoJson([]),
     });
   }
   if (!map.getLayer('volcanic-radar-rings-line')) {
@@ -330,10 +369,20 @@ function ensureTacticalLayers(map: maplibregl.Map): void {
       type: 'line',
       source: 'volcanic-radar-rings-source',
       paint: {
-        'line-color': MAP_TOKENS.hazardRed,
+        'line-color': [
+          'match',
+          ['get', 'statusCode'],
+          4,
+          MAP_TOKENS.hazardRed,
+          3,
+          MAP_TOKENS.hazardRed,
+          2,
+          MAP_TOKENS.hazardYellow,
+          MAP_TOKENS.cmdSteel,
+        ],
         'line-width': ['case', ['==', ['get', 'isKrb3Boundary'], true], 2.5, 1.5],
         'line-dasharray': [3, 3],
-        'line-opacity': 0.7,
+        'line-opacity': ['match', ['get', 'statusCode'], 1, 0.35, 0.7],
       },
     });
   }
@@ -400,6 +449,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   roadReports,
   tacticalPoints,
   activeRoute,
+  volcanoes,
+  volcanoesAreSimulated,
   layers,
   flyToTarget,
   selectedReportId,
@@ -425,16 +476,27 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   const pointMarkersRef = useRef<maplibregl.Marker[]>([]);
   const zoneLabelMarkersRef = useRef<maplibregl.Marker[]>([]);
   const routeBadgeMarkerRef = useRef<maplibregl.Marker | null>(null);
-  const volcanoMarkerRef = useRef<maplibregl.Marker | null>(null);
+  const volcanoMarkersRef = useRef<maplibregl.Marker[]>([]);
 
   const osmRoadGeoJson = useMemo(() => getMerapiOsmRoadGeoJson(), []);
-  const radarRingsGeoJson = useMemo(() => buildVolcanoRadarRingsGeoJson(), []);
+  const radarRingsGeoJson = useMemo(
+    () => buildVolcanoRadarRingsGeoJson(volcanoes),
+    [volcanoes]
+  );
   const magmaBulletins = useMemo(() => loadSimulatedMagmaBulletins(), []);
 
   const latestUpdateLabel = useMemo(() => {
     const latestZone = hazardZones[0]?.updatedAt;
     return latestZone ? formatTimeWib(latestZone) : 'Belum ada pembaruan';
   }, [hazardZones]);
+
+  const sortedVolcanoes = useMemo(
+    () =>
+      [...volcanoes].sort(
+        (a, b) => b.statusCode - a.statusCode || a.name.localeCompare(b.name, 'id')
+      ),
+    [volcanoes]
+  );
 
   const syncGeoJsonData = useCallback(
     (map: maplibregl.Map) => {
@@ -612,39 +674,13 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
       } catch {
         // Sudah ditangani oleh style.load
       }
-
-      const volcanoEl = document.createElement('button');
-      volcanoEl.type = 'button';
-      volcanoEl.className =
-        'h-12 w-12 cursor-pointer focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy focus-visible:outline-offset-2';
-      volcanoEl.setAttribute('aria-label', 'Puncak Gunung Merapi');
-
-      const volcanoInner = document.createElement('span');
-      volcanoInner.className = 'relative flex h-12 w-12 items-center justify-center';
-      const volcanoTag = document.createElement('span');
-      volcanoTag.className =
-        'px-2 py-0.5 rounded-[4px] bg-cmd-ivory border-2 border-hazard-red text-[14px] font-bold text-ink-primary whitespace-nowrap';
-      volcanoTag.textContent = 'MERAPI';
-      volcanoInner.appendChild(volcanoTag);
-      volcanoEl.appendChild(volcanoInner);
-
-      const volcanoPopup = new maplibregl.Popup({ offset: 20 }).setDOMContent(
-        createPopupDom('Puncak Gunung Merapi', [
-          'Status: Level III SIAGA',
-          'Koordinat: -7.5407, 110.4461 (KRB III 5 KM)',
-        ])
-      );
-
-      volcanoMarkerRef.current = new maplibregl.Marker({ element: volcanoEl, anchor: 'center' })
-        .setLngLat(MERAPI_PEAK_COORDS)
-        .setPopup(volcanoPopup)
-        .addTo(map);
     });
 
     mapRef.current = map;
 
     return () => {
-      volcanoMarkerRef.current?.remove();
+      volcanoMarkersRef.current.forEach((m) => m.remove());
+      volcanoMarkersRef.current = [];
       routeBadgeMarkerRef.current?.remove();
       zoneLabelMarkersRef.current.forEach((m) => m.remove());
       reportMarkersRef.current.forEach((m) => m.remove());
@@ -654,6 +690,62 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
       styleReadyRef.current = false;
     };
   }, [onMapCenterChange]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    volcanoMarkersRef.current.forEach((m) => m.remove());
+    volcanoMarkersRef.current = [];
+
+    for (const volcano of volcanoes) {
+      const isElevated = volcano.statusCode >= 3;
+      const dotClass =
+        volcano.statusCode >= 3
+          ? 'bg-hazard-red'
+          : volcano.statusCode === 2
+            ? 'bg-hazard-yellow'
+            : 'bg-cmd-steel';
+
+      const volcanoEl = document.createElement('button');
+      volcanoEl.type = 'button';
+      volcanoEl.className =
+        'group h-7 w-7 cursor-pointer focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy focus-visible:outline-offset-2';
+      volcanoEl.setAttribute(
+        'aria-label',
+        `${volcano.name} - ${volcano.alertLevel} (${volcano.province})`
+      );
+
+      const volcanoInner = document.createElement('span');
+      volcanoInner.className = 'relative flex h-7 w-7 items-center justify-center';
+
+      const volcanoDot = document.createElement('span');
+      volcanoDot.className = `h-2.5 w-2.5 rounded-full ${dotClass} border-2 border-cmd-ivory shadow-sm`;
+      volcanoInner.appendChild(volcanoDot);
+
+      const volcanoTag = document.createElement('span');
+      volcanoTag.className = `absolute left-4 z-20 px-2 py-0.5 rounded-[4px] bg-cmd-ivory border-2 ${
+        isElevated ? 'border-hazard-red' : 'border-cmd-steel'
+      } text-[14px] font-bold text-ink-primary whitespace-nowrap ${
+        isElevated
+          ? 'inline-block'
+          : 'hidden group-hover:inline-block group-focus-visible:inline-block'
+      }`;
+      volcanoTag.textContent = shortVolcanoName(volcano.name);
+      volcanoInner.appendChild(volcanoTag);
+      volcanoEl.appendChild(volcanoInner);
+
+      const volcanoPopup = new maplibregl.Popup({ offset: 20 }).setDOMContent(
+        createPopupDom(volcano.name, buildVolcanoPopupLines(volcano))
+      );
+
+      const marker = new maplibregl.Marker({ element: volcanoEl, anchor: 'center' })
+        .setLngLat(volcano.coordinates)
+        .setPopup(volcanoPopup)
+        .addTo(map);
+      volcanoMarkersRef.current.push(marker);
+    }
+  }, [volcanoes]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -906,6 +998,20 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   const handleZoomIn = () => mapRef.current?.zoomIn({ duration: 150 });
   const handleZoomOut = () => mapRef.current?.zoomOut({ duration: 150 });
 
+  const handleFitAllVolcanoes = () => {
+    const map = mapRef.current;
+    if (!map || volcanoes.length === 0) return;
+    const bounds = volcanoes.reduce((acc, volcano) => {
+      acc.extend(volcano.coordinates);
+      return acc;
+    }, new maplibregl.LngLatBounds(volcanoes[0].coordinates, volcanoes[0].coordinates));
+    map.fitBounds(bounds, {
+      padding: { top: 96, bottom: 140, left: 24, right: 24 },
+      maxZoom: 7,
+      duration: 900,
+    });
+  };
+
   return (
     <div className="relative h-full w-full bg-cmd-ivory text-ink-primary">
       <div ref={mapContainerRef} className="h-full w-full" />
@@ -918,6 +1024,9 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
       >
         <div className="min-h-[40px] flex items-center px-3 py-1.5 rounded-lg bg-cmd-ivory border border-cmd-steel text-[14px] font-bold text-ink-primary">
           MAGMA Indonesia / PVMBG - {latestUpdateLabel}
+          {volcanoes.length > 0
+            ? ` - ${volcanoes.length} gunung api${volcanoesAreSimulated ? ' (Data simulasi)' : ''}`
+            : ''}
         </div>
         <button
           type="button"
@@ -931,6 +1040,16 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         >
           <Info className="h-4 w-4" aria-hidden="true" />
           <span>Info MAGMA</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleFitAllVolcanoes}
+          disabled={volcanoes.length === 0}
+          className="min-h-[48px] px-3 py-1 rounded-[4px] border-2 border-cmd-steel bg-cmd-ivory text-ink-primary flex items-center gap-1.5 text-[14px] font-bold cursor-pointer hover:bg-cmd-well disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy focus-visible:outline-offset-2 transition-[opacity,transform] duration-150"
+        >
+          <Mountain className="h-4 w-4" aria-hidden="true" />
+          <span>Semua Gunung Api</span>
         </button>
 
         <button
@@ -984,6 +1103,39 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   </div>
                 ))}
               </div>
+            </div>
+          )}
+
+          {sortedVolcanoes.length > 0 && (
+            <div className="space-y-1 border-t border-cmd-steel pt-2">
+              <div className="font-bold">
+                Daftar Gunung Api ({sortedVolcanoes.length})
+                {volcanoesAreSimulated ? ' - Data simulasi' : ''}
+              </div>
+              <ul className="space-y-1">
+                {sortedVolcanoes.map((volcano) => (
+                  <li
+                    key={volcano.code}
+                    className="flex items-start justify-between gap-2 rounded-[4px] bg-cmd-well border border-cmd-steel px-2 py-1"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate font-bold">{volcano.name}</span>
+                      <span className="block truncate text-ink-muted">{volcano.province}</span>
+                    </span>
+                    <span
+                      className={`shrink-0 rounded-[4px] px-1.5 py-0.5 text-[12px] font-bold ${
+                        volcano.statusCode >= 3
+                          ? 'bg-hazard-red text-cmd-ivory'
+                          : volcano.statusCode === 2
+                            ? 'bg-hazard-yellow text-ink-primary'
+                            : 'bg-cmd-steel text-cmd-ivory'
+                      }`}
+                    >
+                      {volcano.alertLevel.replace('Level ', '')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 
