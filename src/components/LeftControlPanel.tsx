@@ -55,7 +55,7 @@ const VEHICLE_PROFILES: Array<{
   {
     id: 'tactical_4x4',
     shortLabel: 'Taktis 4x4',
-    desc: 'Unit SAR 4WD — membuka akses jalan desa & jalur kebun darurat',
+    desc: 'Unit SAR 4WD, membuka akses jalan desa dan jalur kebun darurat',
   },
   {
     id: 'recon_trail',
@@ -109,7 +109,7 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
     {
       key: 'volcanicHazard',
       label: 'Zona Bahaya Vulkanik',
-      meta: `KRB III • ${volcanoStatus.krbRadiusKm} KM`,
+      meta: `KRB III, ${volcanoStatus.krbRadiusKm} KM`,
       dotClass: 'bg-[#EF4444]',
       switchActiveClass: 'bg-[#EF4444]',
     },
@@ -206,7 +206,7 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
                   SIAGA (LEVEL III)
                 </div>
                 <div className="text-[10px] font-semibold text-[#334A6E] truncate">
-                  OPENFREEMAP • MAGMA ESDM
+                  OPENFREEMAP, MAGMA ESDM
                 </div>
               </div>
             </div>
@@ -363,8 +363,18 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
             <div
               role="group"
               aria-label="Pilih profil kendaraan regu SAR"
-              className="grid grid-cols-3 gap-1 rounded-lg bg-[#F0EFE0] border border-[#4688BD]/65 p-1"
+              className="relative grid grid-cols-3 rounded-lg bg-cmd-ivory border border-cmd-steel p-1"
             >
+              <span
+                aria-hidden="true"
+                style={{
+                  transform: `translateX(${Math.max(
+                    0,
+                    VEHICLE_PROFILES.findIndex((p) => p.id === vehicleProfile)
+                  ) * 100}%)`,
+                }}
+                className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(33.3333%-2.66px)] rounded-md bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+              />
               {VEHICLE_PROFILES.map((prof) => {
                 const selected = vehicleProfile === prof.id;
                 return (
@@ -373,10 +383,10 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
                     type="button"
                     onClick={() => onVehicleProfileChange(prof.id)}
                     aria-pressed={selected}
-                    className={`tactical-focus cursor-pointer py-1.5 px-1 rounded-md text-[10px] font-bold leading-tight text-center transition-colors ${
+                    className={`relative z-10 tactical-focus cursor-pointer py-1.5 px-1 rounded-md text-[10px] font-bold leading-tight text-center transition-colors duration-200 active:scale-95 ${
                       selected
-                        ? 'bg-[#304B8E] text-white font-extrabold shadow-xs'
-                        : 'text-[#334A6E] hover:bg-[#83D7EA]/35 hover:text-[#162238]'
+                        ? 'text-cmd-ivory font-extrabold'
+                        : 'text-ink-muted hover:text-ink-primary'
                     }`}
                   >
                     {prof.shortLabel}

@@ -903,11 +903,6 @@ export function EvacuationPage({
             <h1 className="text-[24px] font-bold text-ink-primary">
               Evakuasi Aman
             </h1>
-            {isSimulationData ? (
-              <span className="rounded-md border border-cmd-steel bg-cmd-cyan px-2.5 py-1 text-[14px] text-ink-primary">
-                Data simulasi
-              </span>
-            ) : null}
           </div>
           <p className="mt-2 text-[14px] text-ink-muted">
             Pandu bukan kanal peringatan resmi. Ikuti arahan BPBD, PVMBG, dan
@@ -917,17 +912,24 @@ export function EvacuationPage({
           <div
             role="tablist"
             aria-label="Bagian evakuasi"
-            className="mt-3 grid grid-cols-2 gap-2"
+            className="relative mt-3 grid grid-cols-2 rounded-xl border border-cmd-steel bg-cmd-well p-1"
           >
+            <span
+              aria-hidden="true"
+              style={{
+                transform: `translateX(${desktopTab === 'points' ? '100%' : '0%'})`,
+              }}
+              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            />
             <button
               type="button"
               role="tab"
               aria-selected={desktopTab === 'routes'}
               onClick={() => setDesktopTab('routes')}
-              className={`min-h-[48px] rounded-md border px-3 text-[16px] font-bold transition-opacity duration-150 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
+              className={`relative z-10 min-h-[48px] rounded-lg px-3 text-[16px] font-bold transition-colors duration-200 active:scale-95 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
                 desktopTab === 'routes'
-                  ? 'border-cmd-navy bg-cmd-navy text-cmd-ivory'
-                  : 'border-cmd-steel bg-cmd-ivory text-ink-primary hover:opacity-90'
+                  ? 'text-cmd-ivory'
+                  : 'text-ink-primary hover:text-cmd-navy'
               }`}
             >
               Rute Aman
@@ -937,10 +939,10 @@ export function EvacuationPage({
               role="tab"
               aria-selected={desktopTab === 'points'}
               onClick={() => setDesktopTab('points')}
-              className={`min-h-[48px] rounded-md border px-3 text-[16px] font-bold transition-opacity duration-150 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
+              className={`relative z-10 min-h-[48px] rounded-lg px-3 text-[16px] font-bold transition-colors duration-200 active:scale-95 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
                 desktopTab === 'points'
-                  ? 'border-cmd-navy bg-cmd-navy text-cmd-ivory'
-                  : 'border-cmd-steel bg-cmd-ivory text-ink-primary hover:opacity-90'
+                  ? 'text-cmd-ivory'
+                  : 'text-ink-primary hover:text-cmd-navy'
               }`}
             >
               Titik Evakuasi ({pointsState.points.length})
@@ -979,71 +981,94 @@ export function EvacuationPage({
           </div>
         ) : null}
 
-        {/* Mobile Bottom Sheet (< lg, 375 px) */}
-        <div className="lg:hidden absolute inset-x-0 bottom-0 z-20 flex flex-col">
+        {/* Mobile Floating Popup (< lg, 375 px) dengan 2 tab di dalamnya */}
+        <div className="lg:hidden pointer-events-none absolute inset-x-3 bottom-[76px] z-20 flex flex-col items-end gap-2">
           {mobileSheet !== 'closed' ? (
             <section
               aria-label="Detail evakuasi mobile"
-              className="max-h-[65vh] overflow-y-auto tactical-scroll rounded-t-xl border-t-2 border-cmd-steel bg-cmd-well p-4"
+              className="pointer-events-auto w-full max-h-[62vh] flex flex-col rounded-2xl border border-cmd-steel bg-cmd-well overflow-hidden animate-sheet-slide"
             >
-              <div className="mb-3 flex items-center justify-between gap-2 border-b border-cmd-steel pb-2">
-                <div>
-                  <h1 className="text-[20px] font-bold text-ink-primary">
-                    {mobileSheet === 'routes' ? 'Evakuasi Aman' : 'Titik Evakuasi'}
-                  </h1>
-                  <p className="text-[14px] text-ink-muted">
-                    Pandu bukan kanal peringatan resmi. Ikuti arahan BPBD, PVMBG, dan
-                    petugas setempat.
-                  </p>
+              <div className="p-3 border-b border-cmd-steel bg-cmd-ivory space-y-2.5 shrink-0">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h1 className="text-[18px] font-bold text-ink-primary leading-tight">
+                      Evakuasi Aman
+                    </h1>
+                    <p className="mt-1 text-[13px] text-ink-muted leading-snug">
+                      Pandu bukan kanal peringatan resmi. Ikuti arahan BPBD, PVMBG, dan
+                      petugas setempat.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheet('closed')}
+                    aria-label="Tutup panel evakuasi"
+                    className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-xl border border-cmd-steel bg-cmd-well text-ink-primary focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy transition-all duration-200 ease-out"
+                  >
+                    <ChevronDown className="h-5 w-5" aria-hidden="true" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setMobileSheet('closed')}
-                  aria-label="Tutup panel bawah"
-                  className="inline-flex min-h-[48px] min-w-[48px] shrink-0 items-center justify-center rounded-md border border-cmd-steel bg-cmd-ivory text-ink-primary focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy"
+
+                {/* 2 Tab di dalam popup dengan liquid indicator */}
+                <div
+                  role="tablist"
+                  aria-label="Tab evakuasi mobile"
+                  className="relative grid grid-cols-2 rounded-xl border border-cmd-steel bg-cmd-well p-1"
                 >
-                  <ChevronDown className="h-5 w-5" aria-hidden="true" />
-                </button>
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      transform: `translateX(${mobileSheet === 'points' ? '100%' : '0%'})`,
+                    }}
+                    className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                  />
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mobileSheet === 'routes'}
+                    onClick={() => setMobileSheet('routes')}
+                    className={`relative z-10 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 text-[14px] font-bold transition-colors duration-200 active:scale-95 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
+                      mobileSheet === 'routes'
+                        ? 'text-cmd-ivory'
+                        : 'text-ink-primary hover:text-cmd-navy'
+                    }`}
+                  >
+                    <Navigation className="h-4 w-4" aria-hidden="true" />
+                    <span>Rute Aman</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mobileSheet === 'points'}
+                    onClick={() => setMobileSheet('points')}
+                    className={`relative z-10 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 text-[14px] font-bold transition-colors duration-200 active:scale-95 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
+                      mobileSheet === 'points'
+                        ? 'text-cmd-ivory'
+                        : 'text-ink-primary hover:text-cmd-navy'
+                    }`}
+                  >
+                    <MapPin className="h-4 w-4" aria-hidden="true" />
+                    <span>Titik ({pointsState.points.length})</span>
+                  </button>
+                </div>
               </div>
 
-              {mobileSheet === 'routes'
-                ? controlsAndRoutesContent
-                : evacuationPointsContent}
+              <div className="flex-1 overflow-y-auto tactical-scroll p-3">
+                {mobileSheet === 'routes'
+                  ? controlsAndRoutesContent
+                  : evacuationPointsContent}
+              </div>
             </section>
-          ) : null}
-
-          <div className="grid grid-cols-2 gap-2 border-t border-cmd-steel bg-cmd-ivory p-2">
+          ) : (
             <button
               type="button"
-              aria-expanded={mobileSheet === 'routes'}
-              onClick={() =>
-                setMobileSheet((prev) => (prev === 'routes' ? 'closed' : 'routes'))
-              }
-              className={`inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border px-3 text-[16px] font-bold transition-opacity duration-150 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
-                mobileSheet === 'routes'
-                  ? 'border-cmd-navy bg-cmd-navy text-cmd-ivory'
-                  : 'border-cmd-steel bg-cmd-well text-ink-primary'
-              }`}
+              onClick={() => setMobileSheet('routes')}
+              className="pointer-events-auto inline-flex min-h-[48px] items-center justify-center gap-2 rounded-full border border-cmd-navy bg-cmd-navy px-4 text-[14px] font-bold text-cmd-ivory transition-all duration-200 ease-out focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy"
             >
               <Navigation className="h-4 w-4" aria-hidden="true" />
-              <span>Rute Aman</span>
+              <span>Panel Evakuasi</span>
             </button>
-            <button
-              type="button"
-              aria-expanded={mobileSheet === 'points'}
-              onClick={() =>
-                setMobileSheet((prev) => (prev === 'points' ? 'closed' : 'points'))
-              }
-              className={`inline-flex min-h-[48px] items-center justify-center gap-2 rounded-md border px-3 text-[16px] font-bold transition-opacity duration-150 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
-                mobileSheet === 'points'
-                  ? 'border-cmd-navy bg-cmd-navy text-cmd-ivory'
-                  : 'border-cmd-steel bg-cmd-well text-ink-primary'
-              }`}
-            >
-              <MapPin className="h-4 w-4" aria-hidden="true" />
-              <span>Titik ({pointsState.points.length})</span>
-            </button>
-          </div>
+          )}
         </div>
       </div>
 
