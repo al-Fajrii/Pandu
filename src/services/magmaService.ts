@@ -1,8 +1,26 @@
 import * as turf from '@turf/turf';
+import groundMovementMockJson from '../../mocks/magma/ground-movement-latest.json';
+import myLocationMockJson from '../../mocks/magma/my-location-merapi.json';
+import pressReleaseMockJson from '../../mocks/magma/press-release.json';
+import volcanoListMockJson from '../../mocks/magma/volcano-list.json';
+import volcanoStatusMockJson from '../../mocks/magma/volcano-status.json';
+import volcanoVarMerapiMockJson from '../../mocks/magma/volcano-var-merapi.json';
 import {
+  mapMagmaVarDetailToStatus,
+  mapMagmaVolcanoToStatus,
   resolveMagmaMockMode,
   validateExistingHazardZones,
   validateExistingVolcanoStatus,
+  validateMagmaGroundMovementLatestResponse,
+  validateMagmaMyLocationResponse,
+  validateMagmaPressReleaseResponse,
+  validateMagmaVarDetailResponse,
+  validateMagmaVarListResponse,
+  validateMagmaVolcanoListStatusResponse,
+  type MagmaGroundMovementLatestReport,
+  type MagmaMyLocationResponse,
+  type MagmaPressReleaseItem,
+  type MagmaVolcanoListStatusResponse,
 } from '../features/hazard-map/server.ts';
 import {
   enqueueReportSync,
@@ -523,6 +541,46 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 3500): Promise<T
   }
 }
 
+export interface MagmaBulletinSummary {
+  statusList: MagmaVolcanoListStatusResponse | null;
+  groundMovement: MagmaGroundMovementLatestReport | null;
+  pressReleases: MagmaPressReleaseItem[];
+  isSimulated: boolean;
+}
+
+export function loadSimulatedMagmaBulletins(): MagmaBulletinSummary {
+  return {
+    statusList: validateMagmaVolcanoListStatusResponse(volcanoStatusMockJson),
+    groundMovement: validateMagmaGroundMovementLatestResponse(groundMovementMockJson),
+    pressReleases: validateMagmaPressReleaseResponse(pressReleaseMockJson) ?? [],
+    isSimulated: true,
+  };
+}
+
+function buildSimulatedVolcanoStatus(now: Date = new Date()): VolcanoStatus {
+  let status: VolcanoStatus = {
+    ...DEFAULT_VOLCANO_STATUS,
+    source: `${DEFAULT_VOLCANO_STATUS.source} (Data simulasi)`,
+    updatedAt: now.toISOString(),
+  };
+
+  const list = validateMagmaVarListResponse(volcanoListMockJson);
+  const merapi = list?.find((v) => v.ga_code === 'MER');
+  if (merapi) {
+    status = mapMagmaVolcanoToStatus(merapi, status, now);
+  }
+
+  const detail = validateMagmaVarDetailResponse(volcanoVarMerapiMockJson);
+  if (detail && detail.length > 0) {
+    status = mapMagmaVarDetailToStatus(detail[0], status, now);
+  }
+
+  return {
+    ...status,
+    source: 'MAGMA Indonesia / PVMBG (Data simulasi)',
+  };
+}
+
 export async function fetchVolcanoStatus(isOffline: boolean): Promise<{
   status: VolcanoStatus;
   fromLiveApi: boolean;
@@ -544,12 +602,53 @@ export async function fetchVolcanoStatus(isOffline: boolean): Promise<{
   }
 
   return {
-    status: {
-      ...DEFAULT_VOLCANO_STATUS,
-      source: `${DEFAULT_VOLCANO_STATUS.source} (Data simulasi)`,
-      updatedAt: new Date().toISOString(),
-    },
+    status: buildSimulatedVolcanoStatus(new Date()),
     fromLiveApi: false,
+  };
+}
+
+export async function checkMagmaLocationAwareness(
+  lat: number,
+  lng: number,
+  isOffline: boolean
+): Promise<{
+  data: MagmaMyLocationResponse | null;
+  isSimulated: boolean;
+}> {
+  const useMock = resolveMagmaMockMode();
+  if (!isOffline && !useMock) {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 4000);
+      const response = await fetch(`${API_BASE_URL}/api/magma/my-location`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ lat, lng }),
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+
+      if (response.ok) {
+        const json = (await response.json()) as { data?: unknown };
+        const validated = validateMagmaMyLocationResponse({
+          success: true,
+          data: json.data,
+        });
+        if (validated) {
+          return { data: validated, isSimulated: false };
+        }
+      }
+    } catch {
+      // Lanjut ke simulasi bila endpoint server belum tersedia
+    }
+  }
+
+  return {
+    data: validateMagmaMyLocationResponse(myLocationMockJson),
+    isSimulated: true,
   };
 }
 

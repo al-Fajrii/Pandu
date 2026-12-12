@@ -3,10 +3,15 @@ import * as turf from '@turf/turf';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection, Geometry } from 'geojson';
-import { Minus, Plus, ShieldAlert, TriangleAlert } from 'lucide-react';
+import { Crosshair, Info, Minus, Plus, ShieldAlert, TriangleAlert, X } from 'lucide-react';
 import { getMerapiOsmRoadGeoJson } from '../data/merapiOsmRoadGraph';
+import type { MagmaMyLocationResponse } from '../features/hazard-map/server.ts';
 import { MAP_TOKENS, ZONE_PAINT_SPECS } from '../features/hazard-map/tokens.ts';
-import { MERAPI_PEAK_COORDS } from '../services/magmaService';
+import {
+  MERAPI_PEAK_COORDS,
+  checkMagmaLocationAwareness,
+  loadSimulatedMagmaBulletins,
+} from '../services/magmaService';
 import type {
   EvacuationRouteResult,
   HazardZoneRecord,
@@ -404,6 +409,15 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   rightSidebarOpen,
 }) => {
   const [showZoneLabels, setShowZoneLabels] = useState<boolean>(true);
+  const [showMagmaInfo, setShowMagmaInfo] = useState<boolean>(false);
+  const [inspectLocationMode, setInspectLocationMode] = useState<boolean>(false);
+  const [locationResult, setLocationResult] = useState<{
+    coords: [number, number];
+    data: MagmaMyLocationResponse | null;
+    isSimulated: boolean;
+  } | null>(null);
+  const inspectModeRef = useRef<boolean>(inspectLocationMode);
+  inspectModeRef.current = inspectLocationMode;
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const styleReadyRef = useRef<boolean>(false);
@@ -415,6 +429,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
   const osmRoadGeoJson = useMemo(() => getMerapiOsmRoadGeoJson(), []);
   const radarRingsGeoJson = useMemo(() => buildVolcanoRadarRingsGeoJson(), []);
+  const magmaBulletins = useMemo(() => loadSimulatedMagmaBulletins(), []);
 
   const latestUpdateLabel = useMemo(() => {
     const latestZone = hazardZones[0]?.updatedAt;
@@ -564,6 +579,21 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
     map.on('zoom', () => {
       setShowZoneLabels(map.getZoom() >= 10.6);
+    });
+
+    map.on('click', (event) => {
+      if (!inspectModeRef.current) return;
+      const lat = Number(event.lngLat.lat.toFixed(5));
+      const lng = Number(event.lngLat.lng.toFixed(5));
+      setInspectLocationMode(false);
+      const offline = typeof navigator !== 'undefined' ? !navigator.onLine : false;
+      void checkMagmaLocationAwareness(lat, lng, offline).then((res) => {
+        setLocationResult({
+          coords: [lat, lng],
+          data: res.data,
+          isSimulated: res.isSimulated,
+        });
+      });
     });
 
     map.on('style.load', () => {
@@ -889,7 +919,139 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         <div className="min-h-[40px] flex items-center px-3 py-1.5 rounded-lg bg-cmd-ivory border border-cmd-steel text-[14px] font-bold text-ink-primary">
           MAGMA Indonesia / PVMBG - {latestUpdateLabel}
         </div>
+        <button
+          type="button"
+          onClick={() => setShowMagmaInfo((prev) => !prev)}
+          aria-expanded={showMagmaInfo}
+          className={`min-h-[48px] px-3 py-1 rounded-[4px] border-2 flex items-center gap-1.5 text-[14px] font-bold cursor-pointer focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy focus-visible:outline-offset-2 transition-[opacity,transform] duration-150 ${
+            showMagmaInfo
+              ? 'bg-cmd-navy border-cmd-navy text-cmd-ivory'
+              : 'bg-cmd-ivory border-cmd-steel text-ink-primary hover:bg-cmd-well'
+          }`}
+        >
+          <Info className="h-4 w-4" aria-hidden="true" />
+          <span>Info MAGMA</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setInspectLocationMode((prev) => !prev)}
+          aria-pressed={inspectLocationMode}
+          className={`min-h-[48px] px-3 py-1 rounded-[4px] border-2 flex items-center gap-1.5 text-[14px] font-bold cursor-pointer focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy focus-visible:outline-offset-2 transition-[opacity,transform] duration-150 ${
+            inspectLocationMode
+              ? 'bg-cmd-navy border-cmd-navy text-cmd-ivory'
+              : 'bg-cmd-ivory border-cmd-steel text-ink-primary hover:bg-cmd-well'
+          }`}
+        >
+          <Crosshair className="h-4 w-4" aria-hidden="true" />
+          <span>{inspectLocationMode ? 'Klik titik di peta' : 'Cek Titik MAGMA'}</span>
+        </button>
       </div>
+
+      {/* Ringkasan Buletin Resmi MAGMA (list/status, ground-movement/latest, press-release) */}
+      {showMagmaInfo && (
+        <section
+          aria-label="Ringkasan data MAGMA Indonesia"
+          className={`pointer-events-auto absolute top-20 z-20 max-w-[360px] max-h-[60vh] overflow-y-auto rounded-[4px] bg-cmd-ivory border-2 border-cmd-steel p-3 space-y-3 text-[14px] text-ink-primary ${
+            leftSidebarOpen ? 'lg:left-[318px] left-4' : 'left-4'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-cmd-steel pb-2">
+            <span className="text-[16px] font-bold text-ink-primary">
+              Data Resmi MAGMA v2 {magmaBulletins.isSimulated ? '(Data simulasi)' : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowMagmaInfo(false)}
+              aria-label="Tutup info MAGMA"
+              className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-[4px] border-2 border-cmd-steel bg-cmd-well text-ink-primary focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+
+          {magmaBulletins.statusList && (
+            <div className="space-y-1">
+              <div className="font-bold">Status Gunung Api Nasional</div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {magmaBulletins.statusList.latest.map((bucket) => (
+                  <div
+                    key={bucket.level}
+                    className="rounded-[4px] bg-cmd-well border border-cmd-steel p-2"
+                  >
+                    <div className="font-bold">{bucket.status}</div>
+                    <div className="text-ink-muted">{bucket.jumlah} gunung</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {magmaBulletins.groundMovement && (
+            <div className="space-y-1 border-t border-cmd-steel pt-2">
+              <div className="font-bold">Gerakan Tanah Terbaru</div>
+              <div className="text-ink-primary">{magmaBulletins.groundMovement.judul}</div>
+              <div className="text-ink-muted">
+                {magmaBulletins.groundMovement.pelapor} - {magmaBulletins.groundMovement.updated_at}
+              </div>
+            </div>
+          )}
+
+          {magmaBulletins.pressReleases.length > 0 && (
+            <div className="space-y-1 border-t border-cmd-steel pt-2">
+              <div className="font-bold">Laporan Khusus Terbaru</div>
+              <div className="text-ink-primary">{magmaBulletins.pressReleases[0].title}</div>
+              <div className="text-ink-muted">
+                {magmaBulletins.pressReleases[0].volcano.name}
+                {magmaBulletins.pressReleases[0].letter_number
+                  ? ` (${magmaBulletins.pressReleases[0].letter_number})`
+                  : ''}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Hasil Cek Lokasi MAGMA (/api/public/geohazard/my-location) */}
+      {locationResult && locationResult.data && (
+        <section
+          aria-label="Hasil kerawanan titik MAGMA"
+          className={`pointer-events-auto absolute top-20 z-20 max-w-[340px] rounded-[4px] bg-cmd-ivory border-2 border-cmd-navy p-3 space-y-1.5 text-[14px] text-ink-primary ${
+            rightSidebarOpen ? 'lg:right-[336px] right-4' : 'right-4'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[16px] font-bold">
+              Cek Lokasi {locationResult.isSimulated ? '(Data simulasi)' : ''}
+            </span>
+            <button
+              type="button"
+              onClick={() => setLocationResult(null)}
+              aria-label="Tutup hasil lokasi"
+              className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-[4px] border-2 border-cmd-steel bg-cmd-well text-ink-primary"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="text-ink-muted">
+            Wilayah: {locationResult.data.kab_kota}, {locationResult.data.provinsi}
+          </div>
+          {locationResult.data.volcano && (
+            <div className="rounded-[4px] bg-cmd-well border-l-4 border-hazard-red p-2">
+              <div className="font-bold">KRB Gunung Api: {locationResult.data.volcano.namobj}</div>
+              <div className="text-ink-muted">{locationResult.data.volcano.remark}</div>
+            </div>
+          )}
+          {locationResult.data.ground_movement && (
+            <div className="rounded-[4px] bg-cmd-well border-l-4 border-hazard-yellow p-2">
+              <div className="font-bold">
+                Gerakan Tanah: {locationResult.data.ground_movement.unsur}
+              </div>
+              <div className="text-ink-muted">{locationResult.data.ground_movement.keterangan}</div>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Kontrol Zoom 48 px */}
       <div
