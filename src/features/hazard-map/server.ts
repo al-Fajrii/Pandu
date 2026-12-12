@@ -12,6 +12,7 @@ export {
   formatCacheStaleLabel,
   getActiveZones,
   mapLegacyRecordsToZoneShapes,
+  mapValidatedZonesToHazardRecords,
 } from './server/zones-service.ts';
 export {
   ManualZoneValidationError,
@@ -22,6 +23,7 @@ export {
 export {
   MAX_GEOJSON_POINTS,
   mapMagmaVarDetailToStatus,
+  mapMagmaVarListToVolcanoSummaries,
   mapMagmaVolcanoToStatus,
   validateExistingHazardZones,
   validateExistingVolcanoStatus,
@@ -41,6 +43,7 @@ export {
   validateMagmaVolcanoStatusList,
   validatePolygonGeometry,
   validatePolygonOrMultiPolygon,
+  validateVolcanoSummaryList,
 } from './schemas.ts';
 export type {
   ActiveZonesResult,
