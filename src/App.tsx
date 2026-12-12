@@ -22,6 +22,7 @@ import {
   fetchHazardZones,
   fetchRoadReports,
   fetchVolcanoStatus,
+  fetchVolcanoSummaryList,
   flushOfflineSyncQueue,
   submitRoadReport,
   TACTICAL_POINTS,
@@ -36,6 +37,7 @@ import type {
   SarVehicleProfile,
   TacticalPoint,
   VolcanoStatus,
+  VolcanoSummary,
 } from './types/tactical';
 import { useFieldReports, ReportsPanel, CreateReportModal } from './features/field-reports';
 import { EvacuationPage } from './features/evacuation';
@@ -66,6 +68,8 @@ export function App() {
 
   // Data domain utama
   const [volcanoStatus, setVolcanoStatus] = useState<VolcanoStatus>(DEFAULT_VOLCANO_STATUS);
+  const [volcanoList, setVolcanoList] = useState<VolcanoSummary[]>([]);
+  const [volcanoListSimulated, setVolcanoListSimulated] = useState<boolean>(true);
   const [hazardZones, setHazardZones] = useState<HazardZoneRecord[]>([]);
   const [roadReports, setRoadReports] = useState<RoadReport[]>([]);
 
@@ -196,16 +200,19 @@ export function App() {
     let active = true;
 
     async function bootstrapData() {
-      const [statusRes, zonesRes, reportsRes] = await Promise.all([
+      const [statusRes, zonesRes, reportsRes, volcanoesRes] = await Promise.all([
         fetchVolcanoStatus(isOffline),
         fetchHazardZones(isOffline),
         fetchRoadReports(isOffline),
+        fetchVolcanoSummaryList(isOffline),
       ]);
 
       if (!active) return;
       setVolcanoStatus(statusRes.status);
       setHazardZones(zonesRes.zones);
       setRoadReports(reportsRes.reports);
+      setVolcanoList(volcanoesRes.volcanoes);
+      setVolcanoListSimulated(volcanoesRes.isSimulated);
       await refreshPendingCount();
     }
 
@@ -633,6 +640,8 @@ export function App() {
             roadReports={roadReports}
             tacticalPoints={allTacticalPoints}
             activeRoute={activeRoute}
+            volcanoes={volcanoList}
+            volcanoesAreSimulated={volcanoListSimulated}
             layers={layers}
             flyToTarget={flyToTarget}
             selectedReportId={selectedReportId}

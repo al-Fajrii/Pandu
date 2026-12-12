@@ -1,5 +1,10 @@
 import type { LineString, MultiPolygon, Polygon, Position } from 'geojson';
-import type { HazardZoneRecord, VolcanoAlertLevel, VolcanoStatus } from '../../types/tactical.ts';
+import type {
+  HazardZoneRecord,
+  VolcanoAlertLevel,
+  VolcanoStatus,
+  VolcanoSummary,
+} from '../../types/tactical.ts';
 import {
   isValidLatLng,
   type HazardKind,
@@ -29,6 +34,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNonEmptyString(value: unknown, maxLength = 500): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= maxLength;
+}
+
+function isOptionalString(value: unknown, maxLength = 500): value is string | null | undefined {
+  return value == null || (typeof value === 'string' && value.length <= maxLength);
 }
 
 function isValidIsoTimestamp(value: unknown): value is string {
@@ -454,9 +463,9 @@ export function validateMagmaVarListResponse(raw: unknown): MagmaVarListItem[] |
       typeof entry.smithsonian_id !== 'number' ||
       !Number.isFinite(entry.smithsonian_id) ||
       !isNonEmptyString(entry.ga_nama_gapi, 120) ||
-      !isNonEmptyString(entry.ga_kab_gapi, 160) ||
+      !isOptionalString(entry.ga_kab_gapi, 160) ||
       !isNonEmptyString(entry.ga_prov_gapi, 160) ||
-      !isNonEmptyString(entry.ga_koter_gapi, 160) ||
+      !isOptionalString(entry.ga_koter_gapi, 160) ||
       typeof entry.ga_elev_gapi !== 'number' ||
       !Number.isFinite(entry.ga_elev_gapi) ||
       typeof entry.ga_lon_gapi !== 'number' ||
@@ -479,9 +488,9 @@ export function validateMagmaVarListResponse(raw: unknown): MagmaVarListItem[] |
       ga_code: entry.ga_code,
       smithsonian_id: entry.smithsonian_id,
       ga_nama_gapi: entry.ga_nama_gapi,
-      ga_kab_gapi: entry.ga_kab_gapi,
+      ga_kab_gapi: typeof entry.ga_kab_gapi === 'string' ? entry.ga_kab_gapi : '',
       ga_prov_gapi: entry.ga_prov_gapi,
-      ga_koter_gapi: entry.ga_koter_gapi,
+      ga_koter_gapi: typeof entry.ga_koter_gapi === 'string' ? entry.ga_koter_gapi : '',
       ga_elev_gapi: entry.ga_elev_gapi,
       ga_lon_gapi: entry.ga_lon_gapi,
       ga_lat_gapi: entry.ga_lat_gapi,
@@ -609,6 +618,68 @@ export function mapMagmaVolcanoToStatus(
     source: 'MAGMA Indonesia (PVMBG / ESDM)',
     updatedAt: now.toISOString(),
   };
+}
+
+/**
+ * Memetakan seluruh daftar gunung api MAGMA menjadi ringkasan peta nasional.
+ */
+export function mapMagmaVarListToVolcanoSummaries(
+  items: MagmaVarListItem[],
+  now: Date = new Date()
+): VolcanoSummary[] {
+  const updatedAt = now.toISOString();
+  return items.map((item) => ({
+    code: item.ga_code,
+    name: `Gunung ${item.ga_nama_gapi}`,
+    province: item.ga_prov_gapi,
+    alertLevel: STATUS_CODE_TO_ALERT_LEVEL[item.ga_status],
+    statusCode: item.ga_status,
+    coordinates: [item.ga_lon_gapi, item.ga_lat_gapi],
+    elevationM: item.ga_elev_gapi,
+    updatedAt,
+  }));
+}
+
+/**
+ * Validasi daftar ringkasan gunung api dari API sebelum dirender di peta.
+ */
+export function validateVolcanoSummaryList(raw: unknown): VolcanoSummary[] | null {
+  if (!Array.isArray(raw) || raw.length === 0) return null;
+  const result: VolcanoSummary[] = [];
+
+  for (const entry of raw) {
+    if (!isRecord(entry)) return null;
+    if (
+      !isNonEmptyString(entry.code, 20) ||
+      !isNonEmptyString(entry.name, 120) ||
+      !isNonEmptyString(entry.province, 160) ||
+      typeof entry.alertLevel !== 'string' ||
+      !VALID_ALERT_LEVELS.has(entry.alertLevel as VolcanoAlertLevel) ||
+      typeof entry.statusCode !== 'number' ||
+      !Number.isInteger(entry.statusCode) ||
+      entry.statusCode < 1 ||
+      entry.statusCode > 4 ||
+      !isValidPosition(entry.coordinates) ||
+      typeof entry.elevationM !== 'number' ||
+      !Number.isFinite(entry.elevationM) ||
+      !isValidIsoTimestamp(entry.updatedAt)
+    ) {
+      return null;
+    }
+
+    result.push({
+      code: entry.code,
+      name: entry.name,
+      province: entry.province,
+      alertLevel: entry.alertLevel as VolcanoAlertLevel,
+      statusCode: entry.statusCode as 1 | 2 | 3 | 4,
+      coordinates: [entry.coordinates[0], entry.coordinates[1]],
+      elevationM: entry.elevationM,
+      updatedAt: entry.updatedAt,
+    });
+  }
+
+  return result;
 }
 
 /**

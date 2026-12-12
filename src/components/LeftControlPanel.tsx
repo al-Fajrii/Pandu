@@ -20,6 +20,7 @@ import type {
   LayerVisibility,
   SarVehicleProfile,
   TacticalPoint,
+  VolcanoAlertLevel,
   VolcanoStatus,
 } from '../types/tactical';
 
@@ -63,6 +64,13 @@ const VEHICLE_PROFILES: Array<{
     desc: 'Motor trail & tim jalan kaki SAR untuk titik terisolasi',
   },
 ];
+
+const ALERT_LEVEL_LABELS: Record<VolcanoAlertLevel, string> = {
+  'Level I NORMAL': 'NORMAL (LEVEL I)',
+  'Level II WASPADA': 'WASPADA (LEVEL II)',
+  'Level III SIAGA': 'SIAGA (LEVEL III)',
+  'Level IV AWAS': 'AWAS (LEVEL IV)',
+};
 
 function formatEngineSource(source: EvacuationRouteResult['source']): string {
   switch (source) {
@@ -200,13 +208,13 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-[#334A6E]">
-                  STATUS GUNUNG API:
+                  STATUS {volcanoStatus.name.toUpperCase()}:
                 </div>
                 <div className="text-xs font-extrabold text-[#B91C1C] tracking-wide truncate">
-                  SIAGA (LEVEL III)
+                  {ALERT_LEVEL_LABELS[volcanoStatus.alertLevel]}
                 </div>
                 <div className="text-[10px] font-semibold text-[#334A6E] truncate">
-                  OPENFREEMAP, MAGMA ESDM
+                  {volcanoStatus.province}
                 </div>
               </div>
             </div>

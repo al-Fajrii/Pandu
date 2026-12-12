@@ -4,6 +4,8 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 import { createMagmaMyLocationHandler } from '../../../api/magma/my-location.ts';
 import { createMagmaStatusHandler } from '../../../api/magma/status.ts';
+import { createMagmaVolcanoesHandler } from '../../../api/magma/volcanoes.ts';
+import { createHazardZonesHandler } from '../../../api/hazard-zones.ts';
 import {
   HazardZoneAuthorizationError,
   MAX_GEOJSON_POINTS,
@@ -14,7 +16,9 @@ import {
   fetchWithValidation,
   formatCacheStaleLabel,
   getActiveZones,
+  mapMagmaVarListToVolcanoSummaries,
   mapMagmaVolcanoToStatus,
+  mapValidatedZonesToHazardRecords,
   validateExistingHazardZones,
   validateExistingVolcanoStatus,
   validateHazardZonePayload,
@@ -27,9 +31,10 @@ import {
   validateMagmaVarListResponse,
   validateMagmaVolcanoListStatusResponse,
   validatePolygonGeometry,
+  validateVolcanoSummaryList,
   type ValidatedHazardZoneRecord,
 } from '../../../src/features/hazard-map/server.ts';
-import type { VolcanoStatus } from '../../../src/types/tactical.ts';
+import type { VolcanoStatus, VolcanoSummary } from '../../../src/types/tactical.ts';
 
 function readMockJson(filename: string): unknown {
   const fullPath = resolve(process.cwd(), 'mocks', 'magma', filename);
@@ -41,7 +46,7 @@ const FIXED_NOW = new Date('2026-12-12T06:30:00Z');
 test('mocks/magma JSON fixtures pass official MAGMA v2 schema validation', () => {
   const volcanoes = validateMagmaVarListResponse(readMockJson('volcano-list.json'));
   assert.ok(volcanoes && volcanoes.length >= 1);
-  assert.equal(volcanoes[0]?.ga_code, 'MER');
+  assert.ok(volcanoes.some((volcano) => volcano.ga_code === 'MER'));
 
   const statusList = validateMagmaVolcanoListStatusResponse(readMockJson('volcano-status.json'));
   assert.ok(statusList && statusList.latest.length === 4);
@@ -396,7 +401,9 @@ test('api/magma/status handler authenticates via stakeholder login and maps Mera
 
   const volcanoes = validateMagmaVarListResponse(varListMock);
   assert.ok(volcanoes);
-  const directMapped = mapMagmaVolcanoToStatus(volcanoes[0], payload, FIXED_NOW);
+  const merapiEntry = volcanoes.find((volcano) => volcano.ga_code === 'MER');
+  assert.ok(merapiEntry);
+  const directMapped = mapMagmaVolcanoToStatus(merapiEntry, payload, FIXED_NOW);
   assert.equal(directMapped.alertLevel, 'Level III SIAGA');
 });
 
@@ -448,6 +455,66 @@ test('api/magma/my-location uses POST body, validates coordinates, and proxies s
   assert.equal(okBody.serverTime, FIXED_NOW.toISOString());
 });
 
+test('api/hazard-zones serves active simulated zones and honors bbox', async () => {
+  const handler = createHazardZonesHandler({ now: () => FIXED_NOW });
+
+  const res = await handler(new Request('https://pandu.local/api/hazard-zones'));
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as {
+    records: ValidatedHazardZoneRecord[];
+    zones: Array<{ id: string; level: string }>;
+    isSimulated: boolean;
+    sourceLabel: string;
+    serverTime: string;
+  };
+  assert.equal(body.records.length, 3);
+  assert.equal(body.isSimulated, true);
+  assert.equal(body.sourceLabel, 'Data simulasi');
+  assert.equal(body.serverTime, FIXED_NOW.toISOString());
+  assert.equal(body.zones.some((zone) => zone.level === 'AMAN'), true);
+
+  const farRes = await handler(
+    new Request('https://pandu.local/api/hazard-zones?bbox=0,0,1,1')
+  );
+  assert.equal(farRes.status, 200);
+  const farBody = (await farRes.json()) as { records: unknown[] };
+  assert.equal(farBody.records.length, 0);
+
+  const badRes = await handler(
+    new Request('https://pandu.local/api/hazard-zones?bbox=1,2,3')
+  );
+  assert.equal(badRes.status, 400);
+
+  const postRes = await handler(
+    new Request('https://pandu.local/api/hazard-zones', { method: 'POST' })
+  );
+  assert.equal(postRes.status, 405);
+});
+
+test('mapValidatedZonesToHazardRecords maps levels and hazards to tactical records', () => {
+  const records = validateHazardZonePayload(readMockJson('hazard-zones.json'));
+  assert.ok(records);
+
+  const mapped = mapValidatedZonesToHazardRecords(records);
+  assert.equal(mapped.length, records.length);
+
+  const krb3 = mapped.find((zone) => zone.id === 'zone-merapi-krb3');
+  assert.ok(krb3);
+  assert.equal(krb3.type, 'volcanic_krb3');
+  assert.equal(krb3.severity, 'KRITIS');
+  assert.equal(krb3.geometry.type, 'Feature');
+
+  const safe = mapped.find((zone) => zone.id === 'zone-merapi-safe-tea');
+  assert.ok(safe);
+  assert.equal(safe.type, 'safe_zone');
+  assert.equal(safe.severity, 'MENENGAH');
+
+  const landslide = mapped.find((zone) => zone.id === 'zone-merapi-landslide-ne');
+  assert.ok(landslide);
+  assert.equal(landslide.type, 'landslide_zone');
+  assert.equal(landslide.severity, 'TINGGI');
+});
+
 test('I-MGM-01: api/magma/status returns 502 without leaking upstream payload when invalid', async () => {
   const invalidUpstreamFetcher: typeof fetch = async () =>
     new Response(JSON.stringify([{ invalid: 'secret-leak-check' }]), {
@@ -472,4 +539,89 @@ test('I-MGM-01: api/magma/status returns 502 without leaking upstream payload wh
 
   const badCodeRes = await handler(new Request('https://pandu.local/api/magma/status?code=../x'));
   assert.equal(badCodeRes.status, 400);
+});
+
+test('GET /api/magma/volcanoes memetakan seluruh daftar gunung api dan fallback simulasi', async () => {
+  const varListMock = readMockJson('volcano-list.json');
+  const items = validateMagmaVarListResponse(varListMock);
+  assert.ok(items);
+
+  const summaries = mapMagmaVarListToVolcanoSummaries(items, FIXED_NOW);
+  assert.equal(summaries.length, items.length);
+  assert.ok(validateVolcanoSummaryList(summaries));
+
+  const merapi = summaries.find((volcano) => volcano.code === 'MER');
+  assert.ok(merapi);
+  assert.equal(merapi.statusCode, 3);
+  assert.equal(merapi.alertLevel, 'Level III SIAGA');
+  assert.ok(merapi.name.includes('Merapi'));
+  assert.equal(merapi.updatedAt, FIXED_NOW.toISOString());
+
+  const handler = createMagmaVolcanoesHandler({ now: () => FIXED_NOW, useMock: true });
+  const res = await handler(new Request('https://pandu.local/api/magma/volcanoes'));
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as {
+    data: VolcanoSummary[];
+    isSimulated: boolean;
+    sourceLabel: string;
+    serverTime: string;
+  };
+  assert.equal(body.data.length, items.length);
+  assert.equal(body.isSimulated, true);
+  assert.equal(body.sourceLabel, 'Data simulasi');
+  assert.equal(body.serverTime, FIXED_NOW.toISOString());
+  assert.ok(body.data.some((volcano) => volcano.code === 'MER' && volcano.statusCode === 3));
+
+  const postRes = await handler(
+    new Request('https://pandu.local/api/magma/volcanoes', { method: 'POST' })
+  );
+  assert.equal(postRes.status, 405);
+});
+
+test('GET /api/magma/volcanoes memakai data live MAGMA dan fallback ke simulasi saat upstream gagal', async () => {
+  const varListMock = readMockJson('volcano-list.json');
+
+  const liveHandler = createMagmaVolcanoesHandler({
+    env: {
+      MAGMA_BASE_URL: 'https://vsi.esdm.go.id/data',
+      MAGMA_TOKEN: 'static-token',
+    },
+    fetcher: async () =>
+      new Response(JSON.stringify(varListMock), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    now: () => FIXED_NOW,
+    useMock: false,
+  });
+  const liveRes = await liveHandler(new Request('https://pandu.local/api/magma/volcanoes'));
+  assert.equal(liveRes.status, 200);
+  const liveBody = (await liveRes.json()) as {
+    data: VolcanoSummary[];
+    isSimulated: boolean;
+    sourceLabel: string;
+  };
+  assert.equal(liveBody.isSimulated, false);
+  assert.equal(liveBody.sourceLabel, 'MAGMA Indonesia (PVMBG / ESDM)');
+  assert.ok(liveBody.data.some((volcano) => volcano.code === 'MER'));
+
+  const fallbackHandler = createMagmaVolcanoesHandler({
+    env: {
+      MAGMA_BASE_URL: 'https://vsi.esdm.go.id/data',
+      MAGMA_TOKEN: 'static-token',
+    },
+    fetcher: async () => new Response('upstream down', { status: 502 }),
+    now: () => FIXED_NOW,
+    useMock: false,
+  });
+  const fallbackRes = await fallbackHandler(
+    new Request('https://pandu.local/api/magma/volcanoes')
+  );
+  assert.equal(fallbackRes.status, 200);
+  const fallbackBody = (await fallbackRes.json()) as {
+    data: VolcanoSummary[];
+    isSimulated: boolean;
+  };
+  assert.equal(fallbackBody.isSimulated, true);
+  assert.ok(fallbackBody.data.some((volcano) => volcano.code === 'MER'));
 });

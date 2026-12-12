@@ -22,6 +22,18 @@ export interface VolcanoStatus {
   updatedAt: string;
 }
 
+/** Ringkasan satu gunung api dari daftar resmi MAGMA (GET /api/v2/volcano/var). */
+export interface VolcanoSummary {
+  code: string;
+  name: string;
+  province: string;
+  alertLevel: VolcanoAlertLevel;
+  statusCode: 1 | 2 | 3 | 4;
+  coordinates: [number, number]; // [lng, lat]
+  elevationM: number;
+  updatedAt: string;
+}
+
 export type HazardZoneType =
   | 'volcanic_krb3'
   | 'lahar_corridor'

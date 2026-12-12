@@ -103,6 +103,45 @@ export function mapLegacyRecordsToZoneShapes(records: HazardZoneRecord[]): ZoneS
   return shapes;
 }
 
+const ZONE_LEVEL_TO_SEVERITY: Record<ZoneLevel, HazardZoneRecord['severity']> = {
+  BAHAYA: 'KRITIS',
+  RAWAN: 'TINGGI',
+  AMAN: 'MENENGAH',
+};
+
+function mapValidatedRecordToType(
+  record: ValidatedHazardZoneRecord
+): HazardZoneRecord['type'] {
+  if (record.level === 'AMAN') return 'safe_zone';
+  if (record.hazard === 'LANDSLIDE') return 'landslide_zone';
+  return 'volcanic_krb3';
+}
+
+/**
+ * Konversi zona tervalidasi menjadi HazardZoneRecord untuk lapisan peta taktis.
+ */
+export function mapValidatedZonesToHazardRecords(
+  records: ValidatedHazardZoneRecord[]
+): HazardZoneRecord[] {
+  return records.map((record) => ({
+    id: record.id,
+    name: record.name,
+    type: mapValidatedRecordToType(record),
+    severity: ZONE_LEVEL_TO_SEVERITY[record.level],
+    description: record.sourceNote ?? `${record.name} (${record.level}).`,
+    geometry: {
+      type: 'Feature',
+      properties: { id: record.id, name: record.name, level: record.level },
+      geometry: record.geometry,
+    },
+    updatedAt: record.sourceUpdatedAt,
+    source:
+      record.source === 'MANUAL'
+        ? `Manual${record.sourceRef ? `: ${record.sourceRef}` : ''}`
+        : 'MAGMA Indonesia / PVMBG',
+  }));
+}
+
 /**
  * Format label data cache sesuai TDD bagian 6.2: "Data lama, diperbarui pukul HH.mm".
  */
