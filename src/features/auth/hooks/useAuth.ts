@@ -8,6 +8,14 @@ import {
 } from '../server/auth-service';
 import type { AuthUser, LoginInput, RegisterInput } from '../types';
 
+const AUTH_SYNC_EVENT = 'pandu-auth-changed';
+
+function notifyAuthChanged(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AUTH_SYNC_EVENT));
+  }
+}
+
 export function useAuth() {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
@@ -28,6 +36,13 @@ export function useAuth() {
 
   useEffect(() => {
     void refresh();
+    const handleSync = () => {
+      void refresh();
+    };
+    window.addEventListener(AUTH_SYNC_EVENT, handleSync);
+    return () => {
+      window.removeEventListener(AUTH_SYNC_EVENT, handleSync);
+    };
   }, [refresh]);
 
   const register = useCallback(async (input: RegisterInput): Promise<AuthUser | null> => {
@@ -35,6 +50,7 @@ export function useAuth() {
     try {
       const created = await registerUser(input);
       setUser(created);
+      notifyAuthChanged();
       return created;
     } catch (err) {
       const message =
@@ -49,6 +65,7 @@ export function useAuth() {
     try {
       const signedIn = await loginUser(input);
       setUser(signedIn);
+      notifyAuthChanged();
       return signedIn;
     } catch (err) {
       const message =
@@ -62,6 +79,7 @@ export function useAuth() {
     setError(null);
     await logoutUser();
     setUser(null);
+    notifyAuthChanged();
   }, []);
 
   return {

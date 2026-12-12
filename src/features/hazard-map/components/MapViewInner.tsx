@@ -169,7 +169,7 @@ export const MapViewInner: React.FC<MapViewProps> = ({
   routes = [],
   markers = [],
   onPick,
-  isSimulated = false,
+  isSimulated: _isSimulated = false,
   isCached = false,
   sourceLabel = 'MAGMA Indonesia / PVMBG',
   updatedAt,
@@ -292,24 +292,19 @@ export const MapViewInner: React.FC<MapViewProps> = ({
     <div className={`relative h-full w-full bg-cmd-ivory text-ink-primary ${className}`}>
       <div ref={containerRef} className="h-full w-full" />
 
-      <div className="pointer-events-auto absolute top-3 left-3 z-10 flex flex-wrap items-center gap-2 max-w-[calc(100%-24px)]">
-        <div className="px-3 py-2 rounded-[4px] bg-cmd-ivory border-2 border-cmd-steel text-[14px] font-bold text-ink-primary">
+      <div className="pointer-events-auto hidden md:flex absolute top-3 left-3 z-10 flex-wrap items-center gap-2 max-w-[calc(100%-24px)]">
+        <div className="px-3 py-2 rounded-lg bg-cmd-ivory border border-cmd-steel text-[14px] font-bold text-ink-primary">
           Sumber: {sourceLabel}
           {updatedAt ? ` (${updatedAt})` : ''}
         </div>
-        {isSimulated && (
-          <div className="px-3 py-2 rounded-[4px] bg-cmd-well border-2 border-hazard-yellow text-[14px] font-bold text-ink-primary">
-            Data simulasi
-          </div>
-        )}
         {isCached && updatedAt && (
-          <div className="px-3 py-2 rounded-[4px] bg-cmd-well border-2 border-cmd-steel text-[14px] font-bold text-ink-primary">
+          <div className="px-3 py-2 rounded-lg bg-cmd-well border border-cmd-steel text-[14px] font-bold text-ink-primary">
             {formatCacheStaleLabel(updatedAt)}
           </div>
         )}
       </div>
 
-      <div className="pointer-events-auto absolute bottom-3 left-3 z-10 flex flex-col gap-2">
+      <div className="pointer-events-auto hidden md:flex absolute bottom-3 left-3 z-10 flex-col gap-2">
         <div className="flex flex-col rounded-[4px] bg-cmd-ivory border-2 border-cmd-steel overflow-hidden">
           <button
             type="button"
@@ -348,32 +343,34 @@ export const MapViewInner: React.FC<MapViewProps> = ({
 
       <aside
         aria-label="Legenda peta zona bahaya"
-        className="pointer-events-auto absolute bottom-3 right-3 z-10 max-w-[260px] rounded-[4px] bg-cmd-ivory border-2 border-cmd-steel p-3 space-y-2 text-[14px] text-ink-primary"
+        className="pointer-events-auto absolute top-3 left-3 right-3 md:top-auto md:left-auto md:bottom-3 md:right-3 z-10 md:max-w-[260px] rounded-lg bg-cmd-ivory border border-cmd-steel px-3 py-2 md:p-3 space-y-1.5 md:space-y-2 text-[14px] text-ink-primary transition-all duration-200 ease-out"
       >
-        <div className="flex items-center gap-1.5 font-bold">
+        <div className="hidden md:flex items-center gap-1.5 font-bold">
           <ShieldAlert className="h-4 w-4 text-ink-primary shrink-0" aria-hidden="true" />
           <span>Legenda Zona</span>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="h-3.5 w-5 rounded-[4px] bg-hazard-red/55 border-[3px] border-hazard-red shrink-0" />
-          <span>BAHAYA (Garis solid)</span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 md:flex-col md:items-start md:gap-y-2">
+          <div className="flex items-center gap-1.5">
+            <span className="h-3 w-4 rounded-[4px] bg-hazard-red/55 border-[3px] border-hazard-red shrink-0" />
+            <span className="font-bold md:font-normal">BAHAYA</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="h-3 w-4 rounded-[4px] bg-hazard-yellow/40 border-2 border-dashed border-hazard-yellow shrink-0" />
+            <span className="font-bold md:font-normal">RAWAN</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="h-3 w-4 rounded-[4px] bg-safe-emerald/25 border-2 border-dotted border-safe-emerald shrink-0" />
+            <span className="font-bold md:font-normal">AMAN</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <TriangleAlert className="h-4 w-4 text-ink-primary shrink-0" aria-hidden="true" />
+            <span className="font-bold md:font-normal">Terblokir</span>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="h-3.5 w-5 rounded-[4px] bg-hazard-yellow/40 border-2 border-dashed border-hazard-yellow shrink-0" />
-          <span>RAWAN (Garis putus)</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="h-3.5 w-5 rounded-[4px] bg-safe-emerald/25 border-2 border-dotted border-safe-emerald shrink-0" />
-          <span>AMAN (Ditetapkan resmi)</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <TriangleAlert className="h-4 w-4 text-ink-primary shrink-0" aria-hidden="true" />
-          <span>Terblokir</span>
-        </div>
-        <div className="pt-1 border-t border-cmd-steel text-[14px] text-ink-muted">
+        <div className="hidden md:block pt-1 border-t border-cmd-steel text-[14px] text-ink-muted">
           Area tanpa zona bukan Zona Aman.
         </div>
-        <div className="text-[14px] text-ink-muted">
+        <div className="hidden md:block text-[14px] text-ink-muted">
           Pandu bukan kanal peringatan resmi. Ikuti arahan BPBD, PVMBG, dan petugas setempat.
         </div>
       </aside>

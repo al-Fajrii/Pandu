@@ -2,17 +2,20 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertOctagon,
   Compass,
+  Map as MapIcon,
   Navigation,
   Radio,
-  Radar,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
+  User,
   X,
-  Zap,
 } from 'lucide-react';
 import { LeftControlPanel } from './components/LeftControlPanel';
 import { OneTapReportModal } from './components/OneTapReportModal';
 import { TacticalMap } from './components/TacticalMap';
+import { Modal } from './components/ui';
+import { AuthPanel, useAuth } from './features/auth';
 import { getPendingSyncItems } from './db/offlineDb';
 import {
   DEFAULT_VOLCANO_STATUS,
@@ -35,6 +38,7 @@ import type {
   VolcanoStatus,
 } from './types/tactical';
 import { useFieldReports, ReportsPanel, CreateReportModal } from './features/field-reports';
+import { EvacuationPage } from './features/evacuation';
 
 function formatDateTimeWib(date: Date): string {
   const datePart = date.toLocaleDateString('id-ID', {
@@ -49,14 +53,13 @@ function formatDateTimeWib(date: Date): string {
     hour12: false,
     timeZone: 'Asia/Jakarta',
   });
-  return `${datePart} • ${timePart} WIB`;
+  return `${datePart}, ${timePart} WIB`;
 }
 
 export function App() {
-  // Status koneksi nyata & simulasi Offline Mode
+  // Status koneksi nyata
   const [browserOnline, setBrowserOnline] = useState<boolean>(() => navigator.onLine);
-  const [simulatedOffline, setSimulatedOffline] = useState<boolean>(false);
-  const isOffline = !browserOnline || simulatedOffline;
+  const isOffline = !browserOnline;
 
   // Tanggal & Jam WIB real-time
   const [dateTimeWib, setDateTimeWib] = useState<string>(() => formatDateTimeWib(new Date()));
@@ -65,7 +68,6 @@ export function App() {
   const [volcanoStatus, setVolcanoStatus] = useState<VolcanoStatus>(DEFAULT_VOLCANO_STATUS);
   const [hazardZones, setHazardZones] = useState<HazardZoneRecord[]>([]);
   const [roadReports, setRoadReports] = useState<RoadReport[]>([]);
-  const [, setPendingSyncCount] = useState<number>(0);
 
   // Dynamic Safe-Routing state
   const [gpsOriginPoint, setGpsOriginPoint] = useState<TacticalPoint | null>(null);
@@ -100,13 +102,16 @@ export function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Desktop panel state & Mobile bottom-sheet state (agar peta mobile bebas halangan saat awal)
+  const [activeView, setActiveView] = useState<'peta' | 'evakuasi'>('peta');
   const [showDesktopRightPanel, setShowDesktopRightPanel] = useState<boolean>(true);
   const [mobileSheet, setMobileSheet] = useState<'none' | 'controls' | 'reports'>('none');
 
-  // Field Reports — Fajri (polling 15 detik, mock fallback, blockingReports untuk Irsyad)
+  // Field Reports - Fajri (polling 15 detik, mock fallback, blockingReports untuk Irsyad)
   const { reports: fieldReports, loading: frLoading, error: frError, lastUpdated: frLastUpdated, isMock: frIsMock, refresh: frRefresh } = useFieldReports();
-  // TODO Jam 28: ganti dengan auth Mervin — requireRole('SAR')
-  const isSar = true;
+  // Auth - Mervin: role SAR dari sesi aktif
+  const { user } = useAuth();
+  const isSar = user?.role === 'SAR';
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isCreateReportOpen, setIsCreateReportOpen] = useState(false);
   const [pickedLocation] = useState<{ lat: number; lng: number } | null>(null);
 
@@ -184,8 +189,7 @@ export function App() {
   );
 
   const refreshPendingCount = useCallback(async () => {
-    const pending = await getPendingSyncItems();
-    setPendingSyncCount(pending.length);
+    await getPendingSyncItems();
   }, []);
 
   useEffect(() => {
@@ -410,7 +414,7 @@ export function App() {
       .map((r) => ({
         id: r.id,
         title: r.label,
-        subtitle: `${r.unitName} • ${r.sector}`,
+        subtitle: `${r.unitName} - ${r.sector}`,
         coordinates: r.coordinates,
         badge: 'LAPORAN',
       }));
@@ -432,79 +436,48 @@ export function App() {
     return mapCenter;
   }, [activeRoute, mapCenter]);
 
+  const activeMobileDockIndex =
+    activeView === 'evakuasi'
+      ? 1
+      : mobileSheet === 'controls'
+        ? 2
+        : mobileSheet === 'reports'
+          ? 3
+          : 0;
+
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#F0EFE0] text-[#162238] select-none">
-      {/* FULL-WIDTH DOCKED TOP TACTICAL HEADER BAR (50% Ivory Base #F0EFE0) */}
-      <header className="relative z-30 shrink-0 bg-[#F0EFE0]/95 border-b border-[#4688BD]/70 px-3 sm:px-4 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        {/* Left: PANDU Emblem + Title + 3 Tactical Status Pills */}
-        <div className="flex items-center gap-3 min-w-0">
-          {/* Emblem PANDU */}
+      {/* FULL-WIDTH DOCKED TOP TACTICAL HEADER BAR (mobile-first) */}
+      <header className="relative z-30 shrink-0 bg-cmd-ivory border-b border-cmd-steel px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        {/* Left: PANDU Emblem + Title */}
+        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
           <div
             aria-hidden="true"
-            className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full bg-[#83D7EA]/50 border-2 border-[#304B8E] shadow-sm"
+            className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full bg-cmd-well border-2 border-cmd-navy"
           >
-            <svg viewBox="0 0 36 36" className="h-7 w-7 sm:h-8 sm:w-8">
-              <circle cx="18" cy="18" r="15" fill="#F0EFE0" stroke="#4688BD" strokeWidth="1.6" />
-              <path d="M18 7.5 L25.5 23.5 L10.5 23.5 Z" fill="#304B8E" />
-              <path d="M18 13 L21.8 21.5 L14.2 21.5 Z" fill="#F0EFE0" />
-              <circle cx="18" cy="19.2" r="2.1" fill="#4688BD" />
+            <svg viewBox="0 0 36 36" className="h-6 w-6 sm:h-7 sm:w-7">
+              <circle cx="18" cy="18" r="15" className="fill-cmd-ivory stroke-cmd-steel" strokeWidth="1.6" />
+              <path d="M18 7.5 L25.5 23.5 L10.5 23.5 Z" className="fill-cmd-navy" />
+              <path d="M18 13 L21.8 21.5 L14.2 21.5 Z" className="fill-cmd-ivory" />
+              <circle cx="18" cy="19.2" r="2.1" className="fill-cmd-steel" />
             </svg>
           </div>
 
           <div className="min-w-0">
-            <h1 className="text-sm sm:text-base font-extrabold tracking-[0.08em] uppercase text-[#162238] truncate leading-tight">
-              PANDU <span className="text-[#4688BD]">•</span>{' '}
-              <span className="text-[#304B8E] font-bold">TACTICAL MAPPING &amp; EVACUATION</span>
+            <h1 className="text-[16px] font-bold tracking-[0.06em] uppercase text-ink-primary truncate leading-tight">
+              PANDU <span className="hidden sm:inline text-cmd-navy">TACTICAL MAPPING</span>
             </h1>
-
-            {/* 3 Status Pills Bar */}
-            <div className="flex flex-wrap items-center gap-1.5 mt-1">
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-red-600/12 border border-red-600/50 text-[10px] font-extrabold uppercase tracking-wider text-[#991B1B]">
-                <span
-                  aria-hidden="true"
-                  className="h-1.5 w-1.5 rounded-full bg-[#DC2626] animate-pulse motion-reduce:animate-none"
-                />
-                <span className="hidden sm:inline">LIVE API MAGMA INDONESIA -</span> LEVEL III (SIAGA)
-              </span>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setSimulatedOffline((prev) => {
-                    const next = !prev;
-                    showToast(
-                      next
-                        ? 'Simulasi Offline Mode AKTIF — Menggunakan IndexedDB & PWA Cache.'
-                        : 'Kembali ke mode Online — Menyinkronkan data MAGMA API...'
-                    );
-                    return next;
-                  });
-                }}
-                aria-pressed={simulatedOffline}
-                title="Klik untuk simulasi Offline Mode (Blank Spot Sinyal)"
-                className={`tactical-focus cursor-pointer inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-extrabold uppercase tracking-wider transition-colors duration-150 ${
-                  isOffline
-                    ? 'bg-[#304B8E] border-[#304B8E] text-white'
-                    : 'bg-[#83D7EA]/45 border-[#4688BD] text-[#162238] hover:bg-[#83D7EA]/70'
-                }`}
-              >
-                <Zap className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>{isOffline ? 'OFFLINE MODE: ACTIVE' : 'PWA OFFLINE CACHE: ACTIVE'}</span>
-              </button>
-
-              <span className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#83D7EA]/30 border border-[#4688BD]/60 text-[10px] font-bold uppercase tracking-wider text-[#162238] tabular-telemetry">
-                <Radar className="h-3 w-3 text-[#059669] shrink-0" aria-hidden="true" />
-                GPS: CONNECTED • 12 ACTIVE FIELD UNITS
-              </span>
-            </div>
+            <p className="hidden sm:block text-[14px] text-ink-muted truncate leading-tight">
+              Sistem Evakuasi &amp; Pemetaan Kebencanaan
+            </p>
           </div>
         </div>
 
-        {/* Right: Search Input + Date/Time WIB */}
-        <div className="flex items-center gap-3 ml-auto">
-          <div className="relative hidden md:block w-52 xl:w-64">
+        {/* Right: Search Input + Date/Time WIB + Desktop Nav + Auth */}
+        <div className="flex items-center gap-2 sm:gap-2.5 ml-auto">
+          <div className="relative hidden md:block w-56 xl:w-64">
             <Search
-              className="h-3.5 w-3.5 text-[#334A6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="h-4 w-4 text-ink-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
             />
             <input
@@ -516,8 +489,8 @@ export function App() {
                 setSearchQuery(e.target.value);
                 setSearchOpen(true);
               }}
-              placeholder="Search posko, laporan..."
-              className="tactical-focus w-full min-h-[36px] rounded-lg bg-[#F8F7EE] border border-[#4688BD]/80 hover:border-[#304B8E] pl-8 pr-8 py-1.5 text-xs font-medium text-[#162238] placeholder:text-[#334A6E]/75"
+              placeholder="Cari posko atau laporan..."
+              className="tactical-focus w-full min-h-[44px] rounded-lg bg-cmd-well border border-cmd-steel hover:border-cmd-navy pl-9 pr-8 py-1.5 text-[14px] text-ink-primary placeholder:text-ink-muted transition-colors duration-200 ease-out"
             />
             {searchQuery && (
               <button
@@ -526,15 +499,15 @@ export function App() {
                   setSearchQuery('');
                   setSearchOpen(false);
                 }}
-                className="tactical-focus cursor-pointer absolute right-2 top-1/2 -translate-y-1/2 text-[#334A6E] hover:text-[#162238] p-0.5 rounded"
+                className="tactical-focus cursor-pointer absolute right-2 top-1/2 -translate-y-1/2 text-ink-muted hover:text-ink-primary p-1 rounded transition-colors duration-200"
                 aria-label="Hapus pencarian"
               >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <X className="h-4 w-4" aria-hidden="true" />
               </button>
             )}
 
             {searchOpen && searchResults.length > 0 && (
-              <div className="absolute left-0 right-0 mt-1.5 rounded-xl bg-[#F0EFE0] border border-[#4688BD] shadow-tactical overflow-hidden z-50">
+              <div className="absolute left-0 right-0 mt-1.5 rounded-lg bg-cmd-ivory border border-cmd-steel overflow-hidden z-50">
                 {searchResults.map((item) => (
                   <button
                     key={item.id}
@@ -548,17 +521,17 @@ export function App() {
                       setSearchOpen(false);
                       setSearchQuery(item.title);
                     }}
-                    className="tactical-focus cursor-pointer w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[#83D7EA]/35 border-b border-[#4688BD]/40 last:border-b-0 transition-colors"
+                    className="tactical-focus cursor-pointer w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 text-left hover:bg-cmd-well border-b border-cmd-steel last:border-b-0 transition-colors duration-200"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-bold text-[#162238] truncate">
+                      <div className="text-[14px] font-bold text-ink-primary truncate">
                         {item.title}
                       </div>
-                      <div className="text-[11px] font-medium text-[#334A6E] truncate">
+                      <div className="text-[14px] text-ink-muted truncate">
                         {item.subtitle}
                       </div>
                     </div>
-                    <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#304B8E] text-white shrink-0">
+                    <span className="text-[12px] font-mono font-bold px-2 py-0.5 rounded bg-cmd-navy text-cmd-ivory shrink-0">
                       {item.badge}
                     </span>
                   </button>
@@ -568,25 +541,90 @@ export function App() {
           </div>
 
           {/* Date & Time WIB */}
-          <div className="hidden sm:block text-xs font-mono font-bold text-[#162238] whitespace-nowrap tabular-telemetry">
+          <div className="hidden sm:flex min-h-[44px] items-center px-2.5 rounded-lg bg-cmd-well border border-cmd-steel text-[14px] font-mono font-bold text-ink-primary whitespace-nowrap tabular-telemetry">
             {dateTimeWib}
           </div>
+
+          {/* Navigasi Peta / Evakuasi Desktop dengan sliding liquid indicator */}
+          <div
+            role="tablist"
+            aria-label="Tampilan utama Pandu"
+            className="relative hidden lg:grid grid-cols-2 items-center rounded-xl border border-cmd-steel bg-cmd-well p-1"
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                transform: `translateX(${activeView === 'evakuasi' ? '100%' : '0%'})`,
+              }}
+              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            />
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'peta'}
+              onClick={() => setActiveView('peta')}
+              className={`relative z-10 tactical-focus cursor-pointer min-h-[36px] px-4 rounded-lg text-[14px] font-bold transition-colors duration-200 active:scale-95 ${
+                activeView === 'peta'
+                  ? 'text-cmd-ivory'
+                  : 'text-ink-primary hover:text-cmd-navy'
+              }`}
+            >
+              Peta
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'evakuasi'}
+              onClick={() => setActiveView('evakuasi')}
+              className={`relative z-10 tactical-focus cursor-pointer min-h-[36px] px-4 rounded-lg text-[14px] font-bold transition-colors duration-200 active:scale-95 ${
+                activeView === 'evakuasi'
+                  ? 'text-cmd-ivory'
+                  : 'text-ink-primary hover:text-cmd-navy'
+              }`}
+            >
+              Evakuasi
+            </button>
+          </div>
+
+          {/* Auth Button - Mervin */}
+          <button
+            type="button"
+            onClick={() => setIsAuthModalOpen(true)}
+            className="tactical-focus cursor-pointer inline-flex items-center gap-2 min-h-[44px] px-3.5 py-1.5 rounded-lg bg-cmd-ivory border border-cmd-steel text-[14px] font-bold text-ink-primary hover:border-cmd-navy hover:bg-cmd-well transition-all duration-200 ease-out"
+          >
+            {user?.role === 'SAR' ? (
+              <ShieldCheck className="h-4 w-4 text-safe-emerald shrink-0" aria-hidden="true" />
+            ) : (
+              <User className="h-4 w-4 text-cmd-navy shrink-0" aria-hidden="true" />
+            )}
+            <span className="max-w-[96px] sm:max-w-[140px] truncate">
+              {user ? `${user.name} (${user.role})` : 'Masuk'}
+            </span>
+          </button>
 
           {/* Restore Desktop Right Feed if closed */}
           {!showDesktopRightPanel && (
             <button
               type="button"
               onClick={() => setShowDesktopRightPanel(true)}
-              className="hidden lg:inline-flex tactical-focus cursor-pointer items-center gap-1.5 min-h-[36px] px-3 py-1.5 rounded-lg bg-[#83D7EA]/45 border border-[#4688BD] text-xs font-bold text-[#162238] hover:border-[#304B8E] transition-colors"
+              className="hidden lg:inline-flex tactical-focus cursor-pointer items-center gap-1.5 min-h-[44px] px-3.5 py-1.5 rounded-lg bg-cmd-well border border-cmd-steel text-[14px] font-bold text-ink-primary hover:border-cmd-navy transition-all duration-200 ease-out"
             >
-              <Radio className="h-3.5 w-3.5 text-[#304B8E]" aria-hidden="true" />
+              <Radio className="h-4 w-4 text-cmd-navy" aria-hidden="true" />
               <span>Feed SAR</span>
             </button>
           )}
         </div>
       </header>
 
-      {/* MAIN TACTICAL MAP WORKSPACE + FLOATING LEFT/RIGHT PANELS */}
+      {/* MAIN TACTICAL MAP WORKSPACE OR EVACUATION VIEW */}
+      {activeView === 'evakuasi' ? (
+        <main className="relative flex-1 min-h-0 w-full overflow-hidden">
+          <EvacuationPage
+            isOffline={isOffline}
+            externalFieldReports={fieldReports}
+          />
+        </main>
+      ) : (
       <main className="relative flex-1 min-h-0 w-full overflow-hidden">
         {/* FULL-BLEED MAP CANVAS */}
         <div className="absolute inset-0 z-0">
@@ -605,30 +643,30 @@ export function App() {
           />
         </div>
 
-        {/* ACTIVE SQUAD NAVIGATION HUD BANNER (Top-Center when MULAI NAVIGASI REGU is active) */}
+        {/* ACTIVE SQUAD NAVIGATION HUD BANNER */}
         {isSquadNavigating && activeRoute && (
           <div
             role="status"
             aria-live="polite"
-            className="pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[92vw] flex items-center gap-3 px-4 py-2 rounded-xl bg-emerald-950/95 border border-emerald-400/80 backdrop-blur-md shadow-tactical"
+            className="pointer-events-auto absolute top-3 left-1/2 -translate-x-1/2 z-30 max-w-[92vw] flex items-center gap-3 px-4 py-2 rounded-lg bg-cmd-ivory border-2 border-safe-emerald"
           >
             <Compass
-              className="h-4 w-4 text-emerald-300 shrink-0 animate-pulse motion-reduce:animate-none"
+              className="h-4 w-4 text-safe-emerald shrink-0"
               aria-hidden="true"
             />
-            <div className="text-xs text-emerald-100 leading-tight">
-              <span className="font-extrabold uppercase tracking-wider text-emerald-300">
-                NAVIGASI REGU AKTIF
+            <div className="text-[14px] text-ink-primary leading-tight">
+              <span className="font-bold uppercase tracking-wider text-safe-emerald">
+                Navigasi Regu Aktif
               </span>{' '}
-              • {activeRoute.originName} → {activeRoute.destinationName}{' '}
-              <span className="font-mono font-bold tabular-telemetry">
-                ({activeRoute.distanceKm.toFixed(1)} KM • {activeRoute.durationMinutes} MNT)
+              {activeRoute.originName} ke {activeRoute.destinationName}{' '}
+              <span className="font-mono font-bold tabular-telemetry text-ink-muted">
+                ({activeRoute.distanceKm.toFixed(1)} km, {activeRoute.durationMinutes} mnt)
               </span>
             </div>
             <button
               type="button"
               onClick={handleToggleSquadNavigation}
-              className="tactical-focus cursor-pointer px-2.5 py-1 rounded-lg bg-[#0B0F19]/80 border border-emerald-400/50 text-[11px] font-bold text-emerald-200 hover:bg-[#0B0F19] transition-colors shrink-0"
+              className="tactical-focus cursor-pointer min-h-[36px] px-3 py-1 rounded-md bg-cmd-navy text-[14px] font-bold text-cmd-ivory hover:opacity-90 transition-opacity duration-200 shrink-0"
             >
               Selesai
             </button>
@@ -640,7 +678,7 @@ export function App() {
           <div
             role="status"
             aria-live="polite"
-            className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-40 max-w-[92vw] px-4 py-2.5 rounded-xl bg-[#F0EFE0]/95 border-2 border-[#304B8E] text-xs font-bold text-[#162238] shadow-tactical backdrop-blur-md ${
+            className={`pointer-events-none absolute left-1/2 -translate-x-1/2 z-40 max-w-[92vw] px-4 py-2.5 rounded-lg bg-cmd-ivory border-2 border-cmd-navy text-[14px] font-bold text-ink-primary transition-all duration-200 ease-out ${
               isSquadNavigating ? 'top-16' : 'top-3'
             }`}
           >
@@ -671,7 +709,7 @@ export function App() {
             />
           </div>
 
-          {/* RIGHT PANEL: LAPORAN LAPANGAN — Fajri */}
+          {/* RIGHT PANEL: LAPORAN LAPANGAN - Fajri */}
           {showDesktopRightPanel && (
             <div className="flex h-full min-h-0 ml-auto">
               <ReportsPanel
@@ -689,15 +727,15 @@ export function App() {
           )}
         </div>
 
-        {/* MOBILE SLIDE-UP DRAWER SHEET (< lg) */}
+        {/* MOBILE SLIDE-UP DRAWER SHEET (< lg, di bawah header dan di atas floating dock) */}
         {mobileSheet !== 'none' && (
           <div
-            className="lg:hidden fixed inset-0 z-40 flex flex-col justify-end bg-[#0B0F19]/75 backdrop-blur-xs"
+            className="lg:hidden absolute inset-0 z-20 flex flex-col justify-end bg-ink-primary/45 px-3 pt-2 pb-[84px] transition-opacity duration-200 ease-out"
             onClick={(e) => {
               if (e.target === e.currentTarget) setMobileSheet('none');
             }}
           >
-            <div className="w-full h-[78vh] max-h-[680px]">
+            <div className="w-full max-h-full h-[68vh] rounded-2xl overflow-hidden animate-sheet-slide">
               {mobileSheet === 'controls' ? (
                 <LeftControlPanel
                   volcanoStatus={volcanoStatus}
@@ -734,70 +772,135 @@ export function App() {
           </div>
         )}
 
-        {/* MOBILE THUMB-ZONE BOTTOM NAVIGATION & ONE-TAP ACTION BAR (< lg, >= 48px targets, gap-2) */}
-        <nav
-          aria-label="Navigasi taktis mobile PANDU"
-          className="lg:hidden pointer-events-auto absolute inset-x-0 bottom-0 z-30 bg-[#F0EFE0]/95 border-t border-[#4688BD] backdrop-blur-md px-3 pt-2.5 pb-safe"
-        >
-          <div className="grid grid-cols-[auto_auto_1fr] items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                setMobileSheet((prev) => (prev === 'controls' ? 'none' : 'controls'))
-              }
-              aria-expanded={mobileSheet === 'controls'}
-              className={`tactical-focus cursor-pointer min-h-[48px] px-3.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors duration-150 ${
-                mobileSheet === 'controls'
-                  ? 'bg-[#83D7EA]/55 border-[#304B8E] text-[#162238]'
-                  : 'bg-[#83D7EA]/30 border-[#4688BD] text-[#162238]'
-              }`}
-            >
-              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-              <span>Kontrol</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMobileSheet((prev) => (prev === 'reports' ? 'none' : 'reports'))}
-              aria-expanded={mobileSheet === 'reports'}
-              className={`tactical-focus cursor-pointer min-h-[48px] px-3.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition-colors duration-150 ${
-                mobileSheet === 'reports'
-                  ? 'bg-[#83D7EA]/55 border-[#304B8E] text-[#162238]'
-                  : 'bg-[#83D7EA]/30 border-[#4688BD] text-[#162238]'
-              }`}
-            >
-              <Radio className="h-4 w-4 text-[#304B8E]" aria-hidden="true" />
-              <span>Laporan</span>
-              <span className="px-1.5 py-0.5 rounded-full bg-[#F0EFE0] text-[10px] font-mono tabular-telemetry text-[#162238]">
-                {fieldReports.filter((r) => !r.resolvedAt).length}
-              </span>
-            </button>
-
-            {isSar && (
-              <button
-                type="button"
-                onClick={() => { setMobileSheet('none'); setIsCreateReportOpen(true); }}
-                className="tactical-focus cursor-pointer min-h-[48px] px-4 rounded-xl bg-[#304B8E] hover:bg-[#253B73] active:brightness-95 text-white font-extrabold text-xs uppercase tracking-wider shadow-navy-glow flex items-center justify-center gap-2 transition-colors duration-150"
-              >
-                <AlertOctagon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">BUAT LAPORAN</span>
-              </button>
-            )}
-          </div>
-        </nav>
-
         {/* Quick Mobile Squad Nav Floating Pill when navigating */}
         {isSquadNavigating && (
           <button
             type="button"
             onClick={handleToggleSquadNavigation}
-            className="lg:hidden tactical-focus cursor-pointer absolute right-3 bottom-24 z-30 min-h-[44px] px-3.5 rounded-full bg-[#10B981] text-[#0B0F19] font-extrabold text-xs uppercase tracking-wider shadow-lg flex items-center gap-1.5"
+            className="lg:hidden tactical-focus cursor-pointer absolute right-3 bottom-24 z-30 min-h-[48px] px-4 rounded-full bg-safe-emerald text-ink-primary font-bold text-[14px] uppercase tracking-wider flex items-center gap-1.5 transition-all duration-200 ease-out active:scale-95"
           >
             <Navigation className="h-4 w-4" aria-hidden="true" />
             <span>Stop Nav</span>
           </button>
         )}
       </main>
+      )}
+
+      {/* UNIFIED MOBILE FLOATING LIQUID DOCK (< lg, selalu tampil 4 ikon di Peta & Evakuasi) */}
+      <nav
+        aria-label="Navigasi taktis mobile PANDU"
+        className="lg:hidden pointer-events-none fixed inset-x-3 bottom-3 z-30 flex flex-col gap-2"
+      >
+        {isSar && activeView === 'peta' && (
+          <button
+            type="button"
+            onClick={() => { setMobileSheet('none'); setIsCreateReportOpen(true); }}
+            className="pointer-events-auto tactical-focus cursor-pointer w-full min-h-[48px] px-4 rounded-full bg-cmd-navy hover:opacity-90 text-cmd-ivory font-bold text-[14px] uppercase tracking-wider flex items-center justify-center gap-2 transition-all duration-200 ease-out active:scale-95"
+          >
+            <AlertOctagon className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>Buat Laporan Lapangan</span>
+          </button>
+        )}
+
+        <div className="pointer-events-auto relative grid grid-cols-4 items-center rounded-2xl border border-cmd-steel bg-cmd-ivory/95 p-1.5 backdrop-blur-sm">
+          <span
+            aria-hidden="true"
+            style={{
+              transform: `translateX(${activeMobileDockIndex * 100}%)`,
+            }}
+            className="pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 w-[calc(25%-3px)] rounded-xl bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView('peta');
+              setMobileSheet('none');
+            }}
+            aria-label="Peta"
+            title="Peta"
+            aria-pressed={activeMobileDockIndex === 0}
+            className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
+              activeMobileDockIndex === 0
+                ? 'text-cmd-ivory scale-105'
+                : 'text-ink-primary hover:text-cmd-navy'
+            }`}
+          >
+            <MapIcon className="h-5 w-5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileSheet('none');
+              setActiveView('evakuasi');
+            }}
+            aria-label="Evakuasi"
+            title="Evakuasi"
+            aria-pressed={activeMobileDockIndex === 1}
+            className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
+              activeMobileDockIndex === 1
+                ? 'text-cmd-ivory scale-105'
+                : 'text-ink-primary hover:text-cmd-navy'
+            }`}
+          >
+            <Navigation className="h-5 w-5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (activeView !== 'peta') {
+                setActiveView('peta');
+                setMobileSheet('controls');
+              } else {
+                setMobileSheet((prev) => (prev === 'controls' ? 'none' : 'controls'));
+              }
+            }}
+            aria-label="Kontrol Peta"
+            title="Kontrol Peta"
+            aria-expanded={activeMobileDockIndex === 2}
+            className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
+              activeMobileDockIndex === 2
+                ? 'text-cmd-ivory scale-105'
+                : 'text-ink-primary hover:text-cmd-navy'
+            }`}
+          >
+            <SlidersHorizontal className="h-5 w-5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (activeView !== 'peta') {
+                setActiveView('peta');
+                setMobileSheet('reports');
+              } else {
+                setMobileSheet((prev) => (prev === 'reports' ? 'none' : 'reports'));
+              }
+            }}
+            aria-label="Laporan Lapangan"
+            title="Laporan Lapangan"
+            aria-expanded={activeMobileDockIndex === 3}
+            className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
+              activeMobileDockIndex === 3
+                ? 'text-cmd-ivory scale-105'
+                : 'text-ink-primary hover:text-cmd-navy'
+            }`}
+          >
+            <Radio className="h-5 w-5" aria-hidden="true" />
+            <span
+              className={`absolute top-1.5 right-2 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-mono font-bold leading-[18px] text-center tabular-telemetry transition-colors duration-200 ${
+                activeMobileDockIndex === 3
+                  ? 'bg-cmd-ivory text-cmd-navy'
+                  : 'bg-cmd-navy text-cmd-ivory'
+              }`}
+            >
+              {fieldReports.filter((r) => !r.resolvedAt).length}
+            </span>
+          </button>
+        </div>
+      </nav>
 
       {/* ONE-TAP REPORT MODAL */}
       <OneTapReportModal
@@ -808,13 +911,22 @@ export function App() {
         onSubmitOneTap={handleSubmitOneTapReport}
       />
 
-      {/* CREATE FIELD REPORT MODAL — Fajri, SAR only */}
+      {/* CREATE FIELD REPORT MODAL - Fajri, SAR only */}
       <CreateReportModal
         open={isCreateReportOpen}
         onClose={() => setIsCreateReportOpen(false)}
         onCreated={() => { void frRefresh(); showToast('Laporan lapangan berhasil dikirim.'); }}
         pickedLocation={pickedLocation}
       />
+
+      {/* AUTH MODAL - Mervin */}
+      <Modal
+        open={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+        title="Akun Pandu"
+      >
+        <AuthPanel />
+      </Modal>
     </div>
   );
 }
