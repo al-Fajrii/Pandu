@@ -3,9 +3,9 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
 import { createSyncMagmaHandler } from '../../../api/cron/sync-magma.ts';
-import { createMagmaMyLocationHandler } from '../../../api/magma/my-location.ts';
-import { createMagmaStatusHandler } from '../../../api/magma/status.ts';
-import { createMagmaVolcanoesHandler } from '../../../api/magma/volcanoes.ts';
+import { createMagmaMyLocationHandler } from '../../../api/magma/_my-location.ts';
+import { createMagmaStatusHandler } from '../../../api/magma/_status.ts';
+import { createMagmaVolcanoesHandler } from '../../../api/magma/_volcanoes.ts';
 import {
   createHazardZoneCreateHandler,
   createHazardZonesHandler,
