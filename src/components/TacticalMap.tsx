@@ -847,10 +847,16 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     }
 
     if (trackedUsers && trackedUsers.length > 0) {
+      const coordCounts = new Map<string, number>();
+
       for (const u of trackedUsers) {
+        const coordKey = `${u.lat.toFixed(3)},${u.lng.toFixed(3)}`;
+        const stackIndex = coordCounts.get(coordKey) ?? 0;
+        coordCounts.set(coordKey, stackIndex + 1);
+
         const el = document.createElement('button');
         el.type = 'button';
-        el.className = 'h-7 px-2 rounded-full border-2 text-[12px] font-bold cursor-pointer whitespace-nowrap ' +
+        el.className = 'h-7 px-2 rounded-full border-2 text-[12px] font-bold cursor-pointer whitespace-nowrap shadow-sm ' +
           (u.inDangerZone
             ? 'bg-hazard-red border-cmd-ivory text-cmd-ivory'
             : u.role === 'SAR'
@@ -867,7 +873,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         );
 
         trackedUserMarkersRef.current.push(
-          new maplibregl.Marker({ element: el, anchor: 'center' })
+          new maplibregl.Marker({
+            element: el,
+            anchor: 'center',
+            offset: [0, stackIndex * -32],
+          })
             .setLngLat([u.lng, u.lat])
             .setPopup(popup)
             .addTo(map)

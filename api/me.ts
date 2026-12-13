@@ -27,7 +27,7 @@ export async function GET(request: Request): Promise<Response> {
       const visibleLocations =
         actor.role === 'SAR'
           ? locations.filter((item) => item.role === 'PUBLIC')
-          : locations;
+          : locations.filter((item) => item.userId !== actor.id);
       return jsonResponse(okPayload(visibleLocations), 200);
     }
 

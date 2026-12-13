@@ -204,7 +204,7 @@ export function App() {
       () => {
         // Biarkan koordinat sekitar gunung aktif jika GPS ditolak
       },
-      { enableHighAccuracy: false, timeout: 5000 }
+      { enableHighAccuracy: false, timeout: 10000 }
     );
   }, []);
 
@@ -354,20 +354,26 @@ export function App() {
       }
     };
 
-    void fetch('/api/me', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-      .then((res) => {
-        if (res.status === 404) {
-          saveLocalTrackedUser();
-        }
+    const sendLocation = () => {
+      void fetch('/api/me', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
       })
-      .catch(() => {
-        saveLocalTrackedUser();
-      });
+        .then((res) => {
+          if (res.status === 404 || res.status === 502 || res.status === 503) {
+            saveLocalTrackedUser();
+          }
+        })
+        .catch(() => {
+          saveLocalTrackedUser();
+        });
+    };
+
+    sendLocation();
+    const heartbeat = window.setInterval(sendLocation, 30_000);
+    return () => window.clearInterval(heartbeat);
   }, [hazardZones, isLoggedIn, isOffline, user, userLocation, volcanoStatus.name]);
 
   // Pantauan lokasi pengguna Publik (SAR & ADMIN) dan Tim SAR (khusus ADMIN), polling 15 detik
@@ -377,8 +383,12 @@ export function App() {
       return;
     }
     let active = true;
-    const filterByViewerRole = (items: TrackedUserItem[]): TrackedUserItem[] =>
-      userRole === 'SAR' ? items.filter((item) => item.role === 'PUBLIC') : items;
+    const filterByViewerRole = (items: TrackedUserItem[]): TrackedUserItem[] => {
+      const withoutSelf = user ? items.filter((item) => item.id !== user.id && item.userId !== user.id) : items;
+      return userRole === 'SAR'
+        ? withoutSelf.filter((item) => item.role === 'PUBLIC')
+        : withoutSelf;
+    };
 
     const readLocalTrackedUsers = (): TrackedUserItem[] => {
       try {
@@ -394,7 +404,7 @@ export function App() {
     async function pollLocations() {
       try {
         const res = await fetch('/api/me?scope=locations', { credentials: 'include' });
-        if (res.status === 404) {
+        if (res.status === 404 || res.status === 502 || res.status === 503) {
           if (active) setTrackedUsers(readLocalTrackedUsers());
           return;
         }
@@ -434,7 +444,7 @@ export function App() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [isSar, isOffline, userRole]);
+  }, [isSar, isOffline, user, userRole]);
 
   // Sinkronisasi otomatis antrean IndexedDB saat kembali online
   useEffect(() => {
