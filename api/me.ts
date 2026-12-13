@@ -22,9 +22,13 @@ function isLocationsScope(request: Request): boolean {
 export async function GET(request: Request): Promise<Response> {
   try {
     if (isLocationsScope(request)) {
-      await requireRole(request, 'ADMIN');
+      const actor = await requireRole(request, ['ADMIN', 'SAR']);
       const locations = await listUserLocations();
-      return jsonResponse(okPayload(locations), 200);
+      const visibleLocations =
+        actor.role === 'SAR'
+          ? locations.filter((item) => item.role === 'PUBLIC')
+          : locations;
+      return jsonResponse(okPayload(visibleLocations), 200);
     }
 
     const user = await requireUser(request);

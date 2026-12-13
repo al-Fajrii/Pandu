@@ -129,7 +129,6 @@ export function App() {
   const isLoggedIn = Boolean(user);
   const userRole = user?.role ?? null;
   const isSar = userRole === 'SAR' || userRole === 'ADMIN';
-  const isAdmin = userRole === 'ADMIN';
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isCreateReportOpen, setIsCreateReportOpen] = useState(false);
   const [pickedLocation] = useState<{ lat: number; lng: number } | null>(null);
@@ -309,7 +308,7 @@ export function App() {
 
   // Kirim lokasi GPS pengguna yang login ke server (untuk pantauan Admin saat evakuasi)
   useEffect(() => {
-    if (!isLoggedIn || !userLocation || isOffline) return;
+    if (!isLoggedIn || !user || !userLocation || isOffline) return;
 
     const pt = turf.point([userLocation.lng, userLocation.lat]);
     const inDangerZone = hazardZones.some((zone) => {
@@ -323,36 +322,110 @@ export function App() {
       }
     });
 
-    void fetch('/api/locations', {
+    const payload = {
+      lat: userLocation.lat,
+      lng: userLocation.lng,
+      inDangerZone,
+      volcanoName: volcanoStatus.name,
+    };
+
+    const saveLocalTrackedUser = () => {
+      try {
+        const key = 'pandu_local_user_locations_v1';
+        const raw = window.localStorage.getItem(key);
+        const existing = raw ? (JSON.parse(raw) as TrackedUserItem[]) : [];
+        const filtered = Array.isArray(existing)
+          ? existing.filter((item) => item.id !== user.id)
+          : [];
+        const entry: TrackedUserItem = {
+          id: user.id,
+          userId: user.id,
+          name: user.name,
+          role: user.role,
+          lat: payload.lat,
+          lng: payload.lng,
+          inDangerZone: payload.inDangerZone,
+          volcanoName: payload.volcanoName,
+          updatedAt: new Date().toISOString(),
+        };
+        window.localStorage.setItem(key, JSON.stringify([entry, ...filtered].slice(0, 100)));
+      } catch {
+        // Abaikan jika penyimpanan lokal penuh
+      }
+    };
+
+    void fetch('/api/me', {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        lat: userLocation.lat,
-        lng: userLocation.lng,
-        inDangerZone,
-        volcanoName: volcanoStatus.name,
-      }),
-    }).catch(() => {});
-  }, [hazardZones, isLoggedIn, isOffline, userLocation, volcanoStatus.name]);
+      body: JSON.stringify(payload),
+    })
+      .then((res) => {
+        if (res.status === 404) {
+          saveLocalTrackedUser();
+        }
+      })
+      .catch(() => {
+        saveLocalTrackedUser();
+      });
+  }, [hazardZones, isLoggedIn, isOffline, user, userLocation, volcanoStatus.name]);
 
-  // Pantauan lokasi pengguna Publik & Tim SAR (khusus ADMIN, polling 15 detik)
+  // Pantauan lokasi pengguna Publik (SAR & ADMIN) dan Tim SAR (khusus ADMIN), polling 15 detik
   useEffect(() => {
-    if (!isAdmin || isOffline) {
+    if (!isSar || isOffline) {
       setTrackedUsers([]);
       return;
     }
     let active = true;
+    const filterByViewerRole = (items: TrackedUserItem[]): TrackedUserItem[] =>
+      userRole === 'SAR' ? items.filter((item) => item.role === 'PUBLIC') : items;
+
+    const readLocalTrackedUsers = (): TrackedUserItem[] => {
+      try {
+        const raw = window.localStorage.getItem('pandu_local_user_locations_v1');
+        if (!raw) return [];
+        const parsed = JSON.parse(raw) as TrackedUserItem[];
+        return Array.isArray(parsed) ? filterByViewerRole(parsed) : [];
+      } catch {
+        return [];
+      }
+    };
+
     async function pollLocations() {
       try {
-        const res = await fetch('/api/locations', { credentials: 'include' });
+        const res = await fetch('/api/me?scope=locations', { credentials: 'include' });
+        if (res.status === 404) {
+          if (active) setTrackedUsers(readLocalTrackedUsers());
+          return;
+        }
         if (!res.ok) return;
-        const json = (await res.json()) as { data?: TrackedUserItem[] };
+        const json = (await res.json()) as {
+          data?: Array<Partial<TrackedUserItem> & { userId?: string }>;
+        };
         if (active && Array.isArray(json.data)) {
-          setTrackedUsers(json.data);
+          const normalized: TrackedUserItem[] = json.data
+            .filter(
+              (u): u is Partial<TrackedUserItem> & { lat: number; lng: number } =>
+                typeof u.lat === 'number' && typeof u.lng === 'number'
+            )
+            .map((u) => {
+              const uid = u.id ?? u.userId ?? `${u.lat},${u.lng}`;
+              return {
+                id: uid,
+                userId: u.userId ?? uid,
+                name: u.name ?? 'Pengguna',
+                role: u.role ?? 'PUBLIC',
+                lat: u.lat,
+                lng: u.lng,
+                inDangerZone: Boolean(u.inDangerZone),
+                volcanoName: u.volcanoName ?? null,
+                updatedAt: u.updatedAt ?? new Date().toISOString(),
+              };
+            });
+          setTrackedUsers(filterByViewerRole(normalized));
         }
       } catch {
-        // Abaikan error sementara saat polling
+        if (active) setTrackedUsers(readLocalTrackedUsers());
       }
     }
     void pollLocations();
@@ -361,7 +434,7 @@ export function App() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [isAdmin, isOffline]);
+  }, [isSar, isOffline, userRole]);
 
   // Sinkronisasi otomatis antrean IndexedDB saat kembali online
   useEffect(() => {
@@ -828,7 +901,7 @@ export function App() {
             selectedVolcanoCode={selectedVolcanoCode}
             selectedVolcano={selectedVolcano}
             trackedUsers={
-              isAdmin
+              isSar
                 ? trackedUsers.map((u) => ({
                     userId: u.id,
                     name: u.name,
