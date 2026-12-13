@@ -44,10 +44,13 @@ async function getWebCrypto(): Promise<Crypto> {
   return nodeCrypto.webcrypto as unknown as Crypto;
 }
 
-function base64UrlToBytes(value: string): Uint8Array {
+function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
   const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
   const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
-  return new Uint8Array(Buffer.from(padded, 'base64'));
+  const buffer = Buffer.from(padded, 'base64');
+  const bytes = new Uint8Array(new ArrayBuffer(buffer.byteLength));
+  bytes.set(buffer);
+  return bytes;
 }
 
 function bytesToBase64Url(value: Uint8Array): string {

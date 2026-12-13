@@ -142,7 +142,7 @@ async function loadHazardZoneRecordsFromDatabase(): Promise<{
 
   const records = rows
     .map(mapRowToRecord)
-    .filter((record): record is ValidatedHazardZoneRecord => record !== null);
+    .filter((record: ValidatedHazardZoneRecord | null): record is ValidatedHazardZoneRecord => record !== null);
 
   return { records, fromDatabase: true };
 }
@@ -229,7 +229,7 @@ function parseBBoxParam(value: string | null): BBox | null {
 
   const parts = value.split(',').map((part) => Number(part.trim()));
   if (parts.length !== 4 || parts.some((part) => !Number.isFinite(part))) {
-    throw new AppHttpError(400, 'INVALID_BBOX', 'Parameter bbox tidak valid.');
+    throw new AppHttpError(400, 'BAD_REQUEST', 'Parameter bbox tidak valid.');
   }
 
   const [minLng, minLat, maxLng, maxLat] = parts;
@@ -241,7 +241,7 @@ function parseBBoxParam(value: string | null): BBox | null {
     minLng >= maxLng ||
     minLat >= maxLat
   ) {
-    throw new AppHttpError(400, 'INVALID_BBOX', 'Parameter bbox tidak valid.');
+    throw new AppHttpError(400, 'BAD_REQUEST', 'Parameter bbox tidak valid.');
   }
 
   return { minLng, minLat, maxLng, maxLat };

@@ -68,7 +68,7 @@ export async function loginMagmaStakeholder(
     ? parsedExpiry
     : Date.now() + Math.max(1, parsed.days_remaining) * 24 * 60 * 60 * 1000;
 
-  return { token: parsed.token, expiresAtMs };
+  return { value: parsed.token, expiresAtMs };
 }
 
 export async function fetchMagmaWithBearerRetry(input: {
@@ -93,7 +93,7 @@ export async function fetchMagmaWithBearerRetry(input: {
     const loginRes = await loginMagmaStakeholder(baseUrl, appId, appSecret, input.fetcher);
     if (loginRes) {
       input.tokenCache.current = loginRes;
-      token = loginRes.token;
+      token = loginRes.value;
     }
   }
 
@@ -115,7 +115,7 @@ export async function fetchMagmaWithBearerRetry(input: {
     const refreshed = await loginMagmaStakeholder(baseUrl, appId, appSecret, input.fetcher);
     if (refreshed) {
       input.tokenCache.current = refreshed;
-      upstream = await sendRequest(refreshed.token);
+      upstream = await sendRequest(refreshed.value);
     }
   }
 
