@@ -1,7 +1,7 @@
 import {
   isValidLatLng,
   validateMagmaMyLocationResponse,
-} from '../../src/features/hazard-map/server.ts';
+} from '../../src/features/hazard-map/server';
 import {
   fetchMagmaWithBearerRetry,
   jsonResponse,
@@ -9,7 +9,7 @@ import {
   readMagmaProcessEnv,
   type MagmaServerEnv,
   type MagmaTokenCacheEntry,
-} from './_auth.ts';
+} from './_auth';
 
 export interface MagmaMyLocationHandlerDeps {
   env?: MagmaServerEnv;

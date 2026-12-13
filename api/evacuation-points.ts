@@ -2,15 +2,15 @@ import {
   createEvacuationPoint,
   listEvacuationPoints,
   type EvacuationPointStore,
-} from '../src/features/evacuation/server.ts';
-import type { RouteActor } from '../src/features/safe-routing/server.ts';
-import { fail } from '../src/shared/lib/http.ts';
+} from '../src/features/evacuation/server';
+import type { RouteActor } from '../src/features/safe-routing/server';
+import { fail } from '../src/shared/lib/http';
 import {
   assertSameOrigin,
   handleApiError,
   jsonResponse,
   parseJsonBody,
-} from './routes/_http.ts';
+} from './routes/_http';
 
 export interface EvacuationPointsHandlerDeps {
   now?: () => Date;

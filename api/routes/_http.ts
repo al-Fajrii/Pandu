@@ -1,4 +1,4 @@
-import { AppHttpError, fail } from '../../src/shared/lib/http.ts';
+import { AppHttpError, fail } from '../../src/shared/lib/http';
 
 /** Create a JSON UTF-8 response without exposing stack traces. */
 export function jsonResponse(body: unknown, status: number): Response {

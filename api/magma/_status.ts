@@ -3,8 +3,8 @@ import {
   mapMagmaVolcanoToStatus,
   validateMagmaVarDetailResponse,
   validateMagmaVarListResponse,
-} from '../../src/features/hazard-map/server.ts';
-import type { VolcanoStatus } from '../../src/types/tactical.ts';
+} from '../../src/features/hazard-map/server';
+import type { VolcanoStatus } from '../../src/types/tactical';
 import {
   fetchMagmaWithBearerRetry,
   jsonResponse,
@@ -12,7 +12,7 @@ import {
   readMagmaProcessEnv,
   type MagmaServerEnv,
   type MagmaTokenCacheEntry,
-} from './_auth.ts';
+} from './_auth';
 
 export interface MagmaStatusHandlerDeps {
   env?: MagmaServerEnv;

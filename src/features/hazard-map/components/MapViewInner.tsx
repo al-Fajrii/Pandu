@@ -97,6 +97,33 @@ function ensureZoneAndRouteLayers(map: maplibregl.Map): void {
     }
   }
 
+  if (!map.getSource('pandu-lahar-source')) {
+    map.addSource('pandu-lahar-source', { type: 'geojson', data: EMPTY_FC });
+  }
+  if (!map.getLayer('pandu-lahar-fill')) {
+    map.addLayer({
+      id: 'pandu-lahar-fill',
+      type: 'fill',
+      source: 'pandu-lahar-source',
+      paint: {
+        'fill-color': MAP_TOKENS.hazardOrange,
+        'fill-opacity': 0.22,
+      },
+    });
+  }
+  if (!map.getLayer('pandu-lahar-line')) {
+    map.addLayer({
+      id: 'pandu-lahar-line',
+      type: 'line',
+      source: 'pandu-lahar-source',
+      paint: {
+        'line-color': MAP_TOKENS.hazardOrange,
+        'line-width': 3.5,
+        'line-opacity': 0.95,
+      },
+    });
+  }
+
   if (!map.getSource('pandu-routes-source')) {
     map.addSource('pandu-routes-source', { type: 'geojson', data: EMPTY_FC });
   }
@@ -134,10 +161,25 @@ function ensureZoneAndRouteLayers(map: maplibregl.Map): void {
 
 function toZoneFeatureCollection(zones: ZoneShape[], level: ZoneLevel): FeatureCollection {
   const features: Feature[] = zones
-    .filter((zone) => zone.level === level)
+    .filter((zone) => zone.kind !== 'lahar' && zone.level === level)
     .map((zone) => ({
       type: 'Feature',
       properties: { id: zone.id, level: zone.level },
+      geometry: zone.geometry,
+    }));
+
+  return {
+    type: 'FeatureCollection',
+    features,
+  };
+}
+
+function toLaharFeatureCollection(zones: ZoneShape[]): FeatureCollection {
+  const features: Feature[] = zones
+    .filter((zone) => zone.kind === 'lahar')
+    .map((zone) => ({
+      type: 'Feature',
+      properties: { id: zone.id, level: zone.level, label: zone.label },
       geometry: zone.geometry,
     }));
 
@@ -196,6 +238,11 @@ export const MapViewInner: React.FC<MapViewProps> = ({
         const source = map.getSource(sourceId) as maplibregl.GeoJSONSource | undefined;
         source?.setData(toZoneFeatureCollection(zones, level));
       }
+
+      const laharSource = map.getSource('pandu-lahar-source') as
+        | maplibregl.GeoJSONSource
+        | undefined;
+      laharSource?.setData(toLaharFeatureCollection(zones));
 
       const routeSource = map.getSource('pandu-routes-source') as maplibregl.GeoJSONSource | undefined;
       routeSource?.setData(toRouteFeatureCollection(routes));
@@ -363,12 +410,20 @@ export const MapViewInner: React.FC<MapViewProps> = ({
             <span className="font-bold md:font-normal">AMAN</span>
           </div>
           <div className="flex items-center gap-1.5">
+            <span className="h-3 w-4 rounded-[4px] bg-[#EA580C]/25 border-2 border-[#EA580C] shrink-0" />
+            <span className="font-bold md:font-normal">ALUR LAHAR (perkiraan)</span>
+          </div>
+          <div className="flex items-center gap-1.5">
             <TriangleAlert className="h-4 w-4 text-ink-primary shrink-0" aria-hidden="true" />
             <span className="font-bold md:font-normal">Terblokir</span>
           </div>
         </div>
         <div className="hidden md:block pt-1 border-t border-cmd-steel text-[14px] text-ink-muted">
           Area tanpa zona bukan Zona Aman.
+        </div>
+        <div className="hidden md:block text-[14px] text-ink-muted">
+          Alur lahar = perkiraan dari sungai OSM yang memotong KRB III, bukan peta resmi
+          PVMBG.
         </div>
         <div className="hidden md:block text-[14px] text-ink-muted">
           Pandu bukan kanal peringatan resmi. Ikuti arahan BPBD, PVMBG, dan petugas setempat.

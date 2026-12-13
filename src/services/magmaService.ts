@@ -562,7 +562,10 @@ export function loadSimulatedMagmaBulletins(): MagmaBulletinSummary {
   };
 }
 
-function buildSimulatedVolcanoStatus(now: Date = new Date()): VolcanoStatus {
+function buildSimulatedVolcanoStatus(
+  now: Date = new Date(),
+  code: string = 'MER'
+): VolcanoStatus {
   let status: VolcanoStatus = {
     ...DEFAULT_VOLCANO_STATUS,
     source: `${DEFAULT_VOLCANO_STATUS.source} (Data simulasi)`,
@@ -570,14 +573,25 @@ function buildSimulatedVolcanoStatus(now: Date = new Date()): VolcanoStatus {
   };
 
   const list = validateMagmaVarListResponse(volcanoListMockJson);
-  const merapi = list?.find((v) => v.ga_code === 'MER');
-  if (merapi) {
-    status = mapMagmaVolcanoToStatus(merapi, status, now);
+  const target = list?.find((v) => v.ga_code === code.toUpperCase());
+  if (target) {
+    status = mapMagmaVolcanoToStatus(target, status, now);
   }
 
-  const detail = validateMagmaVarDetailResponse(volcanoVarMerapiMockJson);
-  if (detail && detail.length > 0) {
-    status = mapMagmaVarDetailToStatus(detail[0], status, now);
+  if (code.toUpperCase() === 'MER') {
+    const detail = validateMagmaVarDetailResponse(volcanoVarMerapiMockJson);
+    if (detail && detail.length > 0) {
+      status = mapMagmaVarDetailToStatus(detail[0], status, now);
+    }
+  } else if (target) {
+    status = {
+      ...status,
+      seismicEvents24h: 0,
+      lavaDomeVolumeM3: 0,
+      ashColumnHeightM: 0,
+      windDirection: 'Belum tersedia',
+      recommendation: 'Ikuti arahan resmi BPBD, PVMBG, dan petugas setempat.',
+    };
   }
 
   return {
@@ -633,14 +647,20 @@ export async function fetchVolcanoSummaryList(isOffline: boolean): Promise<{
   };
 }
 
-export async function fetchVolcanoStatus(isOffline: boolean): Promise<{
+export async function fetchVolcanoStatus(
+  isOffline: boolean,
+  code: string = 'MER'
+): Promise<{
   status: VolcanoStatus;
   fromLiveApi: boolean;
 }> {
+  const normalizedCode = code.trim().toUpperCase() || 'MER';
   const useMock = resolveMagmaMockMode();
   if (!isOffline && !useMock) {
     try {
-      const raw = await fetchJsonWithTimeout<unknown>(`${API_BASE_URL}/api/magma/status`);
+      const raw = await fetchJsonWithTimeout<unknown>(
+        `${API_BASE_URL}/api/magma/status?code=${encodeURIComponent(normalizedCode)}`
+      );
       const validated = validateExistingVolcanoStatus(raw, DEFAULT_VOLCANO_STATUS);
       if (validated) {
         return {
@@ -654,7 +674,7 @@ export async function fetchVolcanoStatus(isOffline: boolean): Promise<{
   }
 
   return {
-    status: buildSimulatedVolcanoStatus(new Date()),
+    status: buildSimulatedVolcanoStatus(new Date(), normalizedCode),
     fromLiveApi: false,
   };
 }

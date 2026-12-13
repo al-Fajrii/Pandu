@@ -1,5 +1,4 @@
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
+import hazardZonesMockJson from '../../mocks/magma/hazard-zones.json' with { type: 'json' };
 import {
   searchSafeRoutes,
   type ActiveReportsSnapshot,
@@ -7,14 +6,14 @@ import {
   type RouteRateLimiter,
   type SafeRouteStore,
   type ZoneShape,
-} from '../../src/features/safe-routing/server.ts';
-import { AppHttpError, fail } from '../../src/shared/lib/http.ts';
+} from '../../src/features/safe-routing/server';
+import { AppHttpError, fail } from '../../src/shared/lib/http';
 import {
   handleApiError,
   jsonResponse,
   parseJsonBody,
   readClientIpKey,
-} from './_http.ts';
+} from './_http';
 
 export interface RouteSearchHandlerDeps {
   now?: () => Date;
@@ -44,9 +43,7 @@ async function loadMockZonesFallback(): Promise<ActiveZonesSnapshot> {
     );
   }
 
-  const filePath = path.resolve(process.cwd(), 'mocks/magma/hazard-zones.json');
-  const raw = await readFile(filePath, 'utf8');
-  const parsed = JSON.parse(raw) as MockZonesFile;
+  const parsed = hazardZonesMockJson as MockZonesFile;
   if (!Array.isArray(parsed.data)) {
     throw new AppHttpError(502, 'UPSTREAM_ERROR', 'Data zona simulasi tidak valid.');
   }

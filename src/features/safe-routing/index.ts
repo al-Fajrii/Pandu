@@ -3,9 +3,20 @@ export {
   type SafeRouteSearchState,
   type UseSafeRoutesOptions,
 } from './hooks/useSafeRoutes';
+export {
+  buildAutomaticRouteCandidates,
+  compassLabel,
+  findNearestVolcano,
+  getKrbZonesForVolcano,
+  searchAutomaticRoutes,
+  type AutomaticRouteCandidate,
+  type AutomaticRouteSearchInput,
+} from './auto/auto-route';
+export { fetchOsrmRoute, type OsrmRouteFetcher } from './auto/osrm';
 export { fromGeoJsonPosition, isValidLatLng, toGeoJsonPosition } from './schemas';
 export {
   SafeRoutingError,
+  type AutomaticRouteSearchData,
   type BlockingReport,
   type CreateSafeRouteInput,
   type EvacuationPointRecord,

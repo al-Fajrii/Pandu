@@ -2,14 +2,14 @@ import {
   createSafeRoute,
   type RouteActor,
   type SafeRouteStore,
-} from '../../src/features/safe-routing/server.ts';
-import { fail } from '../../src/shared/lib/http.ts';
+} from '../../src/features/safe-routing/server';
+import { fail } from '../../src/shared/lib/http';
 import {
   assertSameOrigin,
   handleApiError,
   jsonResponse,
   parseJsonBody,
-} from './_http.ts';
+} from './_http';
 
 export interface CreateRouteHandlerDeps {
   now?: () => Date;
