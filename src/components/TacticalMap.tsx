@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as turf from '@turf/turf';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection, Geometry } from 'geojson';
 import { Crosshair, Info, Minus, Mountain, Plus, ShieldAlert, TriangleAlert, X } from 'lucide-react';
 import { getMerapiOsmRoadGeoJson } from '../data/merapiOsmRoadGraph';
+import { buildVolcanoKrbGeoJson, getKrbVolcano, KRB_SOURCE } from '../data/krbZones';
 import type { MagmaMyLocationResponse } from '../features/hazard-map/server.ts';
 import { MAP_TOKENS, ZONE_PAINT_SPECS } from '../features/hazard-map/tokens.ts';
 import {
@@ -31,6 +31,7 @@ interface TacticalMapProps {
   flyToTarget: { coordinates: [number, number]; zoom?: number; nonce: number } | null;
   selectedReportId: string | null;
   onSelectReport: (report: RoadReport) => void;
+  onSelectVolcano?: (volcano: VolcanoSummary) => void;
   onMapCenterChange?: (coords: [number, number]) => void;
   leftSidebarOpen: boolean;
   rightSidebarOpen: boolean;
@@ -42,67 +43,6 @@ const EMPTY_FC: FeatureCollection<Geometry> = {
   type: 'FeatureCollection',
   features: [],
 };
-
-const RADAR_RADII_BY_STATUS: Record<1 | 2 | 3 | 4, number[]> = {
-  1: [1.5],
-  2: [1.5, 3],
-  3: [1.5, 3, 5],
-  4: [1.5, 3, 5, 7.5],
-};
-
-function buildVolcanoRadarRingsGeoJson(
-  volcanoes: VolcanoSummary[]
-): FeatureCollection<Geometry> {
-  const features: FeatureCollection<Geometry>['features'] = [];
-
-  for (const volcano of volcanoes) {
-    const radii = RADAR_RADII_BY_STATUS[volcano.statusCode];
-    const center = volcano.coordinates;
-
-    for (const radiusKm of radii) {
-      const circlePoly = turf.circle(center, radiusKm, {
-        steps: 72,
-        units: 'kilometers',
-      });
-      const ringLine = turf.polygonToLine(circlePoly);
-      if (ringLine.type === 'Feature') {
-        ringLine.properties = {
-          volcanoCode: volcano.code,
-          statusCode: volcano.statusCode,
-          radiusKm,
-          isKrb3Boundary: radiusKm === 5,
-        };
-        features.push(ringLine);
-      }
-    }
-
-    if (volcano.statusCode >= 3) {
-      const outerKm = radii[radii.length - 1] ?? 5;
-      const north = turf.destination(turf.point(center), outerKm, 0, { units: 'kilometers' });
-      const south = turf.destination(turf.point(center), outerKm, 180, { units: 'kilometers' });
-      const east = turf.destination(turf.point(center), outerKm, 90, { units: 'kilometers' });
-      const west = turf.destination(turf.point(center), outerKm, 270, { units: 'kilometers' });
-
-      features.push(
-        turf.lineString([north.geometry.coordinates, south.geometry.coordinates], {
-          volcanoCode: volcano.code,
-          statusCode: volcano.statusCode,
-          isKrb3Boundary: false,
-        }),
-        turf.lineString([west.geometry.coordinates, east.geometry.coordinates], {
-          volcanoCode: volcano.code,
-          statusCode: volcano.statusCode,
-          isKrb3Boundary: false,
-        })
-      );
-    }
-  }
-
-  return {
-    type: 'FeatureCollection',
-    features,
-  };
-}
 
 function formatTimeWib(iso: string): string {
   try {
@@ -143,12 +83,24 @@ function shortVolcanoName(name: string): string {
 
 function buildVolcanoPopupLines(volcano: VolcanoSummary): string[] {
   const [lng, lat] = volcano.coordinates;
+  const krb = getKrbVolcano(volcano.code);
+  let krbLine = 'Zona KRB: skematik (belum ada poligon resmi)';
+  if (krb) {
+    const counts: Record<1 | 2 | 3, number> = { 1: 0, 2: 0, 3: 0 };
+    for (const zone of krb.zones) {
+      counts[zone.level] += 1;
+    }
+    krbLine =
+      `Zona KRB resmi: AMAN/KRB I ${counts[1]}, WASPADA/KRB II ${counts[2]}, ` +
+      `BAHAYA/KRB III ${counts[3]}${krb.year ? ` (${krb.year})` : ''}`;
+  }
   return [
     `Status: ${volcano.alertLevel}`,
     `Provinsi: ${volcano.province}`,
     `Elevasi: ${volcano.elevationM.toLocaleString('id-ID')} m`,
     `Koordinat: ${lat.toFixed(4)}, ${lng.toFixed(4)}`,
     `Pembaruan: ${formatTimeWib(volcano.updatedAt)}`,
+    krbLine,
   ];
 }
 
@@ -330,7 +282,7 @@ function ensureTacticalLayers(map: maplibregl.Map): void {
     });
   }
 
-  // 5. Zona Bahaya Vulkanik KRB III + Cincin Radar Konsentris (solid 4 px, isian 55%)
+  // 5. Zona KRB III resmi (Badan Geologi/BIG) + fallback radar skematik
   if (!map.getSource('volcanic-krb3-source')) {
     map.addSource('volcanic-krb3-source', { type: 'geojson', data: EMPTY_FC });
   }
@@ -341,7 +293,7 @@ function ensureTacticalLayers(map: maplibregl.Map): void {
       source: 'volcanic-krb3-source',
       paint: {
         'fill-color': ZONE_PAINT_SPECS.BAHAYA.fillColor,
-        'fill-opacity': ZONE_PAINT_SPECS.BAHAYA.fillOpacity,
+        'fill-opacity': ['interpolate', ['linear'], ['zoom'], 5, 0.08, 10, 0.16, 13, 0.24],
       },
     });
   }
@@ -360,14 +312,71 @@ function ensureTacticalLayers(map: maplibregl.Map): void {
   if (!map.getSource('volcanic-radar-rings-source')) {
     map.addSource('volcanic-radar-rings-source', {
       type: 'geojson',
-      data: buildVolcanoRadarRingsGeoJson([]),
+      data: buildVolcanoKrbGeoJson([]),
     });
   }
+  if (!map.getLayer('volcanic-krb-outline')) {
+    map.addLayer({
+      id: 'volcanic-krb-outline',
+      type: 'line',
+      source: 'volcanic-radar-rings-source',
+      minzoom: 8,
+      filter: ['all', ['==', ['get', 'isSchematic'], false], ['!=', ['get', 'krbLevel'], 3]],
+      paint: {
+        'line-color': [
+          'match',
+          ['get', 'krbLevel'],
+          1,
+          MAP_TOKENS.safeEmerald,
+          2,
+          MAP_TOKENS.hazardYellow,
+          MAP_TOKENS.cmdSteel,
+        ],
+        'line-width': ['match', ['get', 'krbLevel'], 1, 1, 2, 1.6, 1.1],
+        'line-opacity': ['match', ['get', 'krbLevel'], 1, 0.55, 0.7],
+        'line-dasharray': [6, 4],
+      },
+    });
+  }
+  if (!map.getLayer('volcanic-krb1-fill')) {
+    map.addLayer(
+      {
+        id: 'volcanic-krb1-fill',
+        type: 'fill',
+        source: 'volcanic-radar-rings-source',
+        minzoom: 8,
+        filter: ['all', ['==', ['get', 'isSchematic'], false], ['==', ['get', 'krbLevel'], 1]],
+        paint: {
+          'fill-color': ZONE_PAINT_SPECS.AMAN.fillColor,
+          'fill-opacity': ['interpolate', ['linear'], ['zoom'], 8, 0.03, 11, 0.07, 14, 0.12],
+        },
+      },
+      map.getLayer('volcanic-krb3-fill') ? 'volcanic-krb3-fill' : undefined
+    );
+  }
+  if (!map.getLayer('volcanic-krb2-fill')) {
+    map.addLayer(
+      {
+        id: 'volcanic-krb2-fill',
+        type: 'fill',
+        source: 'volcanic-radar-rings-source',
+        minzoom: 8,
+        filter: ['all', ['==', ['get', 'isSchematic'], false], ['==', ['get', 'krbLevel'], 2]],
+        paint: {
+          'fill-color': ZONE_PAINT_SPECS.RAWAN.fillColor,
+          'fill-opacity': ['interpolate', ['linear'], ['zoom'], 8, 0.05, 11, 0.1, 14, 0.18],
+        },
+      },
+      map.getLayer('volcanic-krb3-fill') ? 'volcanic-krb3-fill' : undefined
+    );
+  }
+
   if (!map.getLayer('volcanic-radar-rings-line')) {
     map.addLayer({
       id: 'volcanic-radar-rings-line',
       type: 'line',
       source: 'volcanic-radar-rings-source',
+      filter: ['==', ['get', 'isSchematic'], true],
       paint: {
         'line-color': [
           'match',
@@ -455,6 +464,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   flyToTarget,
   selectedReportId,
   onSelectReport,
+  onSelectVolcano,
   onMapCenterChange,
   leftSidebarOpen,
   rightSidebarOpen,
@@ -479,10 +489,22 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   const volcanoMarkersRef = useRef<maplibregl.Marker[]>([]);
 
   const osmRoadGeoJson = useMemo(() => getMerapiOsmRoadGeoJson(), []);
-  const radarRingsGeoJson = useMemo(
-    () => buildVolcanoRadarRingsGeoJson(volcanoes),
-    [volcanoes]
-  );
+  const radarRingsGeoJson = useMemo(() => buildVolcanoKrbGeoJson(volcanoes), [volcanoes]);
+  const krbCoverage = useMemo(() => {
+    const withKrb = volcanoes.filter((volcano) => Boolean(getKrbVolcano(volcano.code))).length;
+    return { withKrb, total: volcanoes.length };
+  }, [volcanoes]);
+  const krbLevelCoverage = useMemo(() => {
+    const counts: Record<1 | 2 | 3, number> = { 1: 0, 2: 0, 3: 0 };
+    for (const volcano of volcanoes) {
+      const krb = getKrbVolcano(volcano.code);
+      if (!krb) continue;
+      for (const zone of krb.zones) {
+        counts[zone.level] += 1;
+      }
+    }
+    return counts;
+  }, [volcanoes]);
   const magmaBulletins = useMemo(() => loadSimulatedMagmaBulletins(), []);
 
   const latestUpdateLabel = useMemo(() => {
@@ -502,9 +524,10 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     (map: maplibregl.Map) => {
       ensureTacticalLayers(map);
 
-      const volcanicFeatures = hazardZones
-        .filter((z) => z.type === 'volcanic_krb3')
-        .map((z) => z.geometry);
+      const volcanicFeatures = radarRingsGeoJson.features.filter(
+        (feature) =>
+          feature.properties?.isSchematic === false && feature.properties?.krbLevel === 3
+      );
 
       const laharFeatures = hazardZones
         .filter((z) => z.type === 'lahar_corridor')
@@ -589,8 +612,11 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         }
       };
 
+      setVis('volcanic-krb1-fill', layers.volcanicHazard);
+      setVis('volcanic-krb2-fill', layers.volcanicHazard);
       setVis('volcanic-krb3-fill', layers.volcanicHazard);
       setVis('volcanic-krb3-outline', layers.volcanicHazard);
+      setVis('volcanic-krb-outline', layers.volcanicHazard);
       setVis('volcanic-radar-rings-line', layers.volcanicHazard);
       setVis('lahar-corridor-fill', layers.laharAndAsh);
       setVis('lahar-corridor-outline', layers.laharAndAsh);
@@ -627,7 +653,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     map.addControl(
       new maplibregl.AttributionControl({
         compact: true,
-        customAttribution: 'OpenFreeMap - OpenStreetMap - MAGMA ESDM',
+        customAttribution:
+          'OpenFreeMap - OpenStreetMap - MAGMA ESDM - KRB Badan Geologi (BIG Satupeta)',
       }),
       'top-right'
     );
@@ -1118,10 +1145,18 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                     key={volcano.code}
                     className="flex items-start justify-between gap-2 rounded-[4px] bg-cmd-well border border-cmd-steel px-2 py-1"
                   >
-                    <span className="min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => onSelectVolcano?.(volcano)}
+                      aria-label={`Tampilkan status ${volcano.name}`}
+                      className="min-w-0 flex-1 rounded-[4px] text-left hover:underline focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy"
+                    >
                       <span className="block truncate font-bold">{volcano.name}</span>
-                      <span className="block truncate text-ink-muted">{volcano.province}</span>
-                    </span>
+                      <span className="block truncate text-ink-muted">
+                        {volcano.province} -{' '}
+                        {getKrbVolcano(volcano.code) ? 'KRB resmi' : 'skematik'}
+                      </span>
+                    </button>
                     <span
                       className={`shrink-0 rounded-[4px] px-1.5 py-0.5 text-[12px] font-bold ${
                         volcano.statusCode >= 3
@@ -1136,6 +1171,33 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
                   </li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {volcanoes.length > 0 && (
+            <div className="space-y-1 border-t border-cmd-steel pt-2">
+              <div className="font-bold">Zona KRB Resmi (AMAN/WASPADA/BAHAYA)</div>
+              <div className="text-ink-muted">
+                {krbCoverage.withKrb}/{krbCoverage.total} gunung memakai poligon KRB Badan
+                Geologi (BIG). Gunung tanpa poligon resmi ditampilkan sebagai cincin skematik.
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <span className="rounded-[4px] border border-safe-emerald bg-safe-emerald/20 px-1.5 py-0.5 font-bold">
+                  AMAN (KRB I): {krbLevelCoverage[1]} zona
+                </span>
+                <span className="rounded-[4px] border border-hazard-yellow bg-hazard-yellow/20 px-1.5 py-0.5 font-bold">
+                  WASPADA (KRB II): {krbLevelCoverage[2]} zona
+                </span>
+                <span className="rounded-[4px] border border-hazard-red bg-hazard-red/20 px-1.5 py-0.5 font-bold">
+                  BAHAYA (KRB III): {krbLevelCoverage[3]} zona
+                </span>
+              </div>
+              <div className="text-ink-muted">
+                AMAN di sini = KRB I (risiko terendah), bukan area bebas bahaya.
+              </div>
+              <div className="text-ink-muted">
+                Sumber: {KRB_SOURCE.name}, diambil {KRB_SOURCE.retrievedAt}.
+              </div>
             </div>
           )}
 
@@ -1258,15 +1320,15 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           <div className="flex flex-wrap md:grid md:grid-cols-2 gap-x-3 gap-y-1">
             <div className="flex items-center gap-1.5">
               <span className="h-3.5 w-4 rounded-[4px] bg-hazard-red/55 border-[3px] border-hazard-red shrink-0" />
-              <span className="font-bold">BAHAYA</span>
+              <span className="font-bold">BAHAYA (KRB III)</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="h-3.5 w-4 rounded-[4px] bg-hazard-yellow/40 border-2 border-dashed border-hazard-yellow shrink-0" />
-              <span className="font-bold">RAWAN</span>
+              <span className="font-bold">WASPADA (KRB II)</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="h-3.5 w-4 rounded-[4px] bg-safe-emerald/25 border-2 border-dotted border-safe-emerald shrink-0" />
-              <span className="font-bold">AMAN</span>
+              <span className="font-bold">AMAN (KRB I)</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="h-1.5 w-4 rounded-[4px] bg-safe-emerald shrink-0" />
@@ -1278,7 +1340,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
             </div>
           </div>
           <div className="hidden md:block pt-1 border-t border-cmd-steel text-[14px] text-ink-muted">
-            Area tanpa zona bukan Zona Aman.
+            AMAN = KRB I (risiko terendah), bukan area bebas bahaya. Area tanpa zona bukan Zona
+            Aman.
           </div>
           <div className="hidden md:block text-[14px] text-ink-muted">
             Pandu bukan kanal peringatan resmi. Ikuti arahan BPBD, PVMBG, dan petugas setempat.

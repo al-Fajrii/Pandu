@@ -41,6 +41,11 @@ import type {
 } from './types/tactical';
 import { useFieldReports, ReportsPanel, CreateReportModal } from './features/field-reports';
 import { EvacuationPage } from './features/evacuation';
+import { getKrbZonesForVolcano } from './features/safe-routing';
+import {
+  fetchLaharCorridorsForVolcano,
+  toLaharHazardZoneRecords,
+} from './services/laharCorridorService';
 
 function formatDateTimeWib(date: Date): string {
   const datePart = date.toLocaleDateString('id-ID', {
@@ -305,6 +310,89 @@ export function App() {
       nonce: Date.now(),
     });
   }, []);
+
+  const handleSelectVolcano = useCallback(
+    async (volcano: VolcanoSummary) => {
+      setMobileSheet('none');
+      setFlyToTarget({
+        coordinates: volcano.coordinates,
+        zoom: 10.8,
+        nonce: Date.now(),
+      });
+      showToast(`Memuat status ${volcano.name} dari MAGMA...`);
+      try {
+        const result = await fetchVolcanoStatus(isOffline, volcano.code);
+        setVolcanoStatus(result.status);
+
+        if (volcano.code.toUpperCase() === 'MER') {
+          setHazardZones((prev) =>
+            prev.filter(
+              (z) => !z.id.startsWith('krb-dynamic-') && !z.id.startsWith('lahar-osm-')
+            )
+          );
+          showToast(
+            result.fromLiveApi
+              ? `Status ${volcano.name} diperbarui dari MAGMA.`
+              : `Status ${volcano.name}: ${result.status.source}.`
+          );
+          return;
+        }
+
+        const krbZones = getKrbZonesForVolcano(volcano.code);
+        const laharResult = await fetchLaharCorridorsForVolcano({
+          volcano,
+          krbZones,
+          isOffline,
+        });
+        const nowIso = new Date().toISOString();
+        const krbRecords: HazardZoneRecord[] = krbZones
+          .filter((zone) => zone.level === 'BAHAYA')
+          .map((zone, index) => ({
+            id: `krb-dynamic-${volcano.code}-${index}`,
+            name: zone.label ?? `KRB III ${volcano.name}`,
+            type: 'volcanic_krb3',
+            severity: 'KRITIS',
+            description: `Kawasan Rawan Bencana III ${volcano.name} (BIG/PVMBG).`,
+            geometry: {
+              type: 'Feature',
+              properties: {
+                id: `krb-dynamic-${volcano.code}-${index}`,
+                name: zone.label ?? `KRB III ${volcano.name}`,
+                type: 'volcanic_krb3',
+              },
+              geometry: zone.geometry,
+            },
+            updatedAt: nowIso,
+            source: 'KRB Resmi BIG / PVMBG',
+          }));
+        const laharRecords = toLaharHazardZoneRecords(
+          laharResult.zones,
+          volcano,
+          laharResult.updatedAt ?? nowIso
+        );
+
+        setHazardZones((prev) => {
+          const base = prev.filter(
+            (z) => !z.id.startsWith('krb-dynamic-') && !z.id.startsWith('lahar-osm-')
+          );
+          return [...base, ...krbRecords, ...laharRecords];
+        });
+
+        const laharInfo =
+          laharRecords.length > 0
+            ? ` + ${laharResult.waterwayCount} alur lahar OSM`
+            : '';
+        showToast(
+          result.fromLiveApi
+            ? `Status ${volcano.name} diperbarui dari MAGMA${laharInfo}.`
+            : `Status ${volcano.name}: ${result.status.source}${laharInfo}.`
+        );
+      } catch {
+        showToast(`Gagal memuat status ${volcano.name}. Menampilkan data terakhir.`);
+      }
+    },
+    [isOffline, showToast]
+  );
 
   const handleToggleSquadNavigation = useCallback(() => {
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -629,6 +717,7 @@ export function App() {
           <EvacuationPage
             isOffline={isOffline}
             externalFieldReports={fieldReports}
+            volcanoes={volcanoList}
           />
         </main>
       ) : (
@@ -646,6 +735,7 @@ export function App() {
             flyToTarget={flyToTarget}
             selectedReportId={selectedReportId}
             onSelectReport={handleSelectReport}
+            onSelectVolcano={handleSelectVolcano}
             onMapCenterChange={setMapCenter}
             leftSidebarOpen={true}
             rightSidebarOpen={showDesktopRightPanel}

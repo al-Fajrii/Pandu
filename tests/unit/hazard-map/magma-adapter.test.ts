@@ -2,10 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import test from 'node:test';
+import { createSyncMagmaHandler } from '../../../api/cron/sync-magma.ts';
 import { createMagmaMyLocationHandler } from '../../../api/magma/my-location.ts';
 import { createMagmaStatusHandler } from '../../../api/magma/status.ts';
 import { createMagmaVolcanoesHandler } from '../../../api/magma/volcanoes.ts';
-import { createHazardZonesHandler } from '../../../api/hazard-zones.ts';
+import {
+  createHazardZoneCreateHandler,
+  createHazardZonesHandler,
+} from '../../../api/hazard-zones.ts';
 import {
   HazardZoneAuthorizationError,
   MAX_GEOJSON_POINTS,
@@ -491,6 +495,98 @@ test('api/hazard-zones serves active simulated zones and honors bbox', async () 
   assert.equal(postRes.status, 405);
 });
 
+test('api/hazard-zones POST writes a MANUAL zone only after SAR authentication', async () => {
+  const polygon: ValidatedHazardZoneRecord['geometry'] = {
+    type: 'Polygon',
+    coordinates: [
+      [
+        [110.4, -7.5],
+        [110.5, -7.5],
+        [110.5, -7.6],
+        [110.4, -7.6],
+        [110.4, -7.5],
+      ],
+    ],
+  };
+
+  let savedRecord: ValidatedHazardZoneRecord | null = null;
+  const handler = createHazardZoneCreateHandler({
+    now: () => FIXED_NOW,
+    requireSarActor: async () => ({
+      id: '00000000-0000-4000-8000-000000000001',
+      role: 'SAR',
+    }),
+    saveRecord: async (record) => {
+      savedRecord = { ...record, id: 'server-zone-id' };
+      return savedRecord;
+    },
+  });
+
+  const res = await handler(
+    new Request('https://pandu.local/api/hazard-zones', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://pandu.local' },
+      body: JSON.stringify({
+        name: 'Zona uji SAR',
+        hazard: 'LANDSLIDE',
+        level: 'RAWAN',
+        geometry: polygon,
+        sourceNote: 'Observasi lapangan tim SAR',
+      }),
+    })
+  );
+
+  assert.equal(res.status, 201);
+  const body = (await res.json()) as {
+    data: ValidatedHazardZoneRecord;
+    serverTime: string;
+  };
+  assert.equal(body.data.id, 'server-zone-id');
+  assert.equal(body.data.source, 'MANUAL');
+  assert.equal(body.data.level, 'RAWAN');
+  assert.equal(body.serverTime, FIXED_NOW.toISOString());
+  assert.ok(savedRecord);
+});
+
+test('api/hazard-zones POST rejects PUBLIC actors', async () => {
+  const polygon: ValidatedHazardZoneRecord['geometry'] = {
+    type: 'Polygon',
+    coordinates: [
+      [
+        [110.4, -7.5],
+        [110.5, -7.5],
+        [110.5, -7.6],
+        [110.4, -7.6],
+        [110.4, -7.5],
+      ],
+    ],
+  };
+
+  const handler = createHazardZoneCreateHandler({
+    now: () => FIXED_NOW,
+    requireSarActor: async () => ({ id: 'demo-public', role: 'PUBLIC' }),
+    saveRecord: async () => {
+      throw new Error('Zona PUBLIC tidak boleh disimpan.');
+    },
+  });
+
+  const res = await handler(
+    new Request('https://pandu.local/api/hazard-zones', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://pandu.local' },
+      body: JSON.stringify({
+        name: 'Zona uji publik',
+        hazard: 'LANDSLIDE',
+        level: 'RAWAN',
+        geometry: polygon,
+        sourceNote: 'Tidak boleh tersimpan',
+      }),
+    })
+  );
+
+  assert.equal(res.status, 403);
+});
+
 test('mapValidatedZonesToHazardRecords maps levels and hazards to tactical records', () => {
   const records = validateHazardZonePayload(readMockJson('hazard-zones.json'));
   assert.ok(records);
@@ -624,4 +720,72 @@ test('GET /api/magma/volcanoes memakai data live MAGMA dan fallback ke simulasi 
   };
   assert.equal(fallbackBody.isSimulated, true);
   assert.ok(fallbackBody.data.some((volcano) => volcano.code === 'MER'));
+});
+
+test('GET /api/cron/sync-magma enforces CRON_SECRET and validates MAGMA responses', async () => {
+  const varListMock = readMockJson('volcano-list.json');
+  const statusListMock = readMockJson('volcano-status.json');
+
+  const handler = createSyncMagmaHandler({
+    env: {
+      MAGMA_BASE_URL: 'https://vsi.esdm.go.id/data',
+      MAGMA_TOKEN: 'static-token',
+      CRON_SECRET: 'cron-secret-123',
+    },
+    fetcher: async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v2/volcano/var')) {
+        return new Response(JSON.stringify(varListMock), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/v2/volcano/list/status')) {
+        return new Response(JSON.stringify(statusListMock), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    },
+    now: () => FIXED_NOW,
+  });
+
+  const unauthRes = await handler(new Request('https://pandu.local/api/cron/sync-magma'));
+  assert.equal(unauthRes.status, 401);
+
+  const okRes = await handler(
+    new Request('https://pandu.local/api/cron/sync-magma', {
+      headers: { Authorization: 'Bearer cron-secret-123' },
+    })
+  );
+  assert.equal(okRes.status, 200);
+  const okBody = (await okRes.json()) as {
+    data: { volcanoCount: number; statusLevelsCount: number; syncedAt: string };
+    serverTime: string;
+  };
+  assert.equal(okBody.data.volcanoCount, 69);
+  assert.equal(okBody.data.statusLevelsCount, 4);
+  assert.equal(okBody.serverTime, FIXED_NOW.toISOString());
+
+  const invalidHandler = createSyncMagmaHandler({
+    env: {
+      MAGMA_BASE_URL: 'https://vsi.esdm.go.id/data',
+      MAGMA_TOKEN: 'static-token',
+      CRON_SECRET: 'cron-secret-123',
+    },
+    fetcher: async () =>
+      new Response(JSON.stringify({ invalid: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    now: () => FIXED_NOW,
+  });
+
+  const badRes = await invalidHandler(
+    new Request('https://pandu.local/api/cron/sync-magma', {
+      headers: { Authorization: 'Bearer cron-secret-123' },
+    })
+  );
+  assert.equal(badRes.status, 502);
 });

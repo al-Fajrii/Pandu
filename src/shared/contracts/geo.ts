@@ -12,10 +12,23 @@ export type LatLng = { lat: number; lng: number };
 
 export type ZoneLevel = 'AMAN' | 'RAWAN' | 'BAHAYA';
 
+export type ZoneKind = 'krb' | 'lahar';
+
 export type ZoneShape = {
   id: string;
   level: ZoneLevel;
   geometry: Polygon;
+  kind?: ZoneKind;
+  label?: string;
+};
+
+export type LaharCorridorCacheRecord = {
+  code: string;
+  volcanoName: string;
+  zones: ZoneShape[];
+  source: string;
+  updatedAt: string;
+  waterwayCount: number;
 };
 
 export type BlockingReport = {

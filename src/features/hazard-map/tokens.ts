@@ -13,6 +13,7 @@ export const MAP_TOKENS = {
   inkPrimary: '#162238',
   inkMuted: '#334A6E',
   hazardRed: '#EF4444',
+  hazardOrange: '#EA580C',
   hazardYellow: '#EAB308',
   safeEmerald: '#10B981',
 } as const;

@@ -1,4 +1,4 @@
-import { validateMagmaLoginResponse } from '../../src/features/hazard-map/server.ts';
+import { validateMagmaLoginResponse } from '../../src/features/hazard-map/server';
 
 export interface MagmaServerEnv {
   MAGMA_BASE_URL?: string;

@@ -8,9 +8,11 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "test": "node --experimental-strip-types --import ./tests/support/register-ts-resolver.mjs --test tests/unit/**/*.test.ts tests/integration/**/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
     "@turf/turf": "^7.5.1",
     "dexie": "^4.4.7",
     "lucide-react": "^0.468.0",
