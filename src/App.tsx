@@ -39,7 +39,6 @@ import type {
   VolcanoSummary,
 } from './types/tactical';
 import { useFieldReports, ReportsPanel, CreateReportModal } from './features/field-reports';
-import { EvacuationPage } from './features/evacuation';
 import {
   ALL_INDONESIA_VOLCANOES,
   buildPoskosForVolcano,
@@ -120,7 +119,6 @@ export function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Desktop panel state & Mobile bottom-sheet state (agar peta mobile bebas halangan saat awal)
-  const [activeView, setActiveView] = useState<'peta' | 'evakuasi'>('peta');
   const [showDesktopRightPanel, setShowDesktopRightPanel] = useState<boolean>(true);
   const [mobileSheet, setMobileSheet] = useState<'none' | 'controls' | 'reports'>('none');
 
@@ -131,7 +129,6 @@ export function App() {
   const isLoggedIn = Boolean(user);
   const userRole = user?.role ?? null;
   const isSar = userRole === 'SAR' || userRole === 'ADMIN';
-  const isAdmin = userRole === 'ADMIN';
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isCreateReportOpen, setIsCreateReportOpen] = useState(false);
   const [pickedLocation] = useState<{ lat: number; lng: number } | null>(null);
@@ -207,7 +204,7 @@ export function App() {
       () => {
         // Biarkan koordinat sekitar gunung aktif jika GPS ditolak
       },
-      { enableHighAccuracy: false, timeout: 5000 }
+      { enableHighAccuracy: false, timeout: 10000 }
     );
   }, []);
 
@@ -311,7 +308,7 @@ export function App() {
 
   // Kirim lokasi GPS pengguna yang login ke server (untuk pantauan Admin saat evakuasi)
   useEffect(() => {
-    if (!isLoggedIn || !userLocation || isOffline) return;
+    if (!isLoggedIn || !user || !userLocation || isOffline) return;
 
     const pt = turf.point([userLocation.lng, userLocation.lat]);
     const inDangerZone = hazardZones.some((zone) => {
@@ -325,36 +322,120 @@ export function App() {
       }
     });
 
-    void fetch('/api/locations', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        lat: userLocation.lat,
-        lng: userLocation.lng,
-        inDangerZone,
-        volcanoName: volcanoStatus.name,
-      }),
-    }).catch(() => {});
-  }, [hazardZones, isLoggedIn, isOffline, userLocation, volcanoStatus.name]);
+    const payload = {
+      lat: userLocation.lat,
+      lng: userLocation.lng,
+      inDangerZone,
+      volcanoName: volcanoStatus.name,
+    };
 
-  // Pantauan lokasi pengguna Publik & Tim SAR (khusus ADMIN, polling 15 detik)
+    const saveLocalTrackedUser = () => {
+      try {
+        const key = 'pandu_local_user_locations_v1';
+        const raw = window.localStorage.getItem(key);
+        const existing = raw ? (JSON.parse(raw) as TrackedUserItem[]) : [];
+        const filtered = Array.isArray(existing)
+          ? existing.filter((item) => item.id !== user.id)
+          : [];
+        const entry: TrackedUserItem = {
+          id: user.id,
+          userId: user.id,
+          name: user.name,
+          role: user.role,
+          lat: payload.lat,
+          lng: payload.lng,
+          inDangerZone: payload.inDangerZone,
+          volcanoName: payload.volcanoName,
+          updatedAt: new Date().toISOString(),
+        };
+        window.localStorage.setItem(key, JSON.stringify([entry, ...filtered].slice(0, 100)));
+      } catch {
+        // Abaikan jika penyimpanan lokal penuh
+      }
+    };
+
+    const sendLocation = () => {
+      void fetch('/api/me', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+        .then((res) => {
+          if (res.status === 404 || res.status === 502 || res.status === 503) {
+            saveLocalTrackedUser();
+          }
+        })
+        .catch(() => {
+          saveLocalTrackedUser();
+        });
+    };
+
+    sendLocation();
+    const heartbeat = window.setInterval(sendLocation, 30_000);
+    return () => window.clearInterval(heartbeat);
+  }, [hazardZones, isLoggedIn, isOffline, user, userLocation, volcanoStatus.name]);
+
+  // Pantauan lokasi pengguna Publik (SAR & ADMIN) dan Tim SAR (khusus ADMIN), polling 15 detik
   useEffect(() => {
-    if (!isAdmin || isOffline) {
+    if (!isSar || isOffline) {
       setTrackedUsers([]);
       return;
     }
     let active = true;
+    const filterByViewerRole = (items: TrackedUserItem[]): TrackedUserItem[] => {
+      const withoutSelf = user ? items.filter((item) => item.id !== user.id && item.userId !== user.id) : items;
+      return userRole === 'SAR'
+        ? withoutSelf.filter((item) => item.role === 'PUBLIC')
+        : withoutSelf;
+    };
+
+    const readLocalTrackedUsers = (): TrackedUserItem[] => {
+      try {
+        const raw = window.localStorage.getItem('pandu_local_user_locations_v1');
+        if (!raw) return [];
+        const parsed = JSON.parse(raw) as TrackedUserItem[];
+        return Array.isArray(parsed) ? filterByViewerRole(parsed) : [];
+      } catch {
+        return [];
+      }
+    };
+
     async function pollLocations() {
       try {
-        const res = await fetch('/api/locations', { credentials: 'include' });
+        const res = await fetch('/api/me?scope=locations', { credentials: 'include' });
+        if (res.status === 404 || res.status === 502 || res.status === 503) {
+          if (active) setTrackedUsers(readLocalTrackedUsers());
+          return;
+        }
         if (!res.ok) return;
-        const json = (await res.json()) as { data?: TrackedUserItem[] };
+        const json = (await res.json()) as {
+          data?: Array<Partial<TrackedUserItem> & { userId?: string }>;
+        };
         if (active && Array.isArray(json.data)) {
-          setTrackedUsers(json.data);
+          const normalized: TrackedUserItem[] = json.data
+            .filter(
+              (u): u is Partial<TrackedUserItem> & { lat: number; lng: number } =>
+                typeof u.lat === 'number' && typeof u.lng === 'number'
+            )
+            .map((u) => {
+              const uid = u.id ?? u.userId ?? `${u.lat},${u.lng}`;
+              return {
+                id: uid,
+                userId: u.userId ?? uid,
+                name: u.name ?? 'Pengguna',
+                role: u.role ?? 'PUBLIC',
+                lat: u.lat,
+                lng: u.lng,
+                inDangerZone: Boolean(u.inDangerZone),
+                volcanoName: u.volcanoName ?? null,
+                updatedAt: u.updatedAt ?? new Date().toISOString(),
+              };
+            });
+          setTrackedUsers(filterByViewerRole(normalized));
         }
       } catch {
-        // Abaikan error sementara saat polling
+        if (active) setTrackedUsers(readLocalTrackedUsers());
       }
     }
     void pollLocations();
@@ -363,7 +444,7 @@ export function App() {
       active = false;
       window.clearInterval(timer);
     };
-  }, [isAdmin, isOffline]);
+  }, [isSar, isOffline, user, userRole]);
 
   // Sinkronisasi otomatis antrean IndexedDB saat kembali online
   useEffect(() => {
@@ -686,13 +767,11 @@ export function App() {
   }, [activeRoute, mapCenter]);
 
   const activeMobileDockIndex =
-    activeView === 'evakuasi'
+    mobileSheet === 'controls'
       ? 1
-      : mobileSheet === 'controls'
+      : mobileSheet === 'reports'
         ? 2
-        : mobileSheet === 'reports'
-          ? 3
-          : 0;
+        : 0;
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#F0EFE0] text-[#162238] select-none">
@@ -788,47 +867,6 @@ export function App() {
             {dateTimeWib}
           </div>
 
-          {/* Navigasi Peta / Evakuasi Desktop dengan sliding liquid indicator */}
-          <div
-            role="tablist"
-            aria-label="Tampilan utama Pandu"
-            className="relative hidden lg:grid grid-cols-2 items-center rounded-xl border border-cmd-steel bg-cmd-well p-1"
-          >
-            <span
-              aria-hidden="true"
-              style={{
-                transform: `translateX(${activeView === 'evakuasi' ? '100%' : '0%'})`,
-              }}
-              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-            />
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeView === 'peta'}
-              onClick={() => setActiveView('peta')}
-              className={`relative z-10 tactical-focus cursor-pointer min-h-[36px] px-4 rounded-lg text-[14px] font-bold transition-colors duration-200 active:scale-95 ${
-                activeView === 'peta'
-                  ? 'text-cmd-ivory'
-                  : 'text-ink-primary hover:text-cmd-navy'
-              }`}
-            >
-              Peta
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeView === 'evakuasi'}
-              onClick={() => setActiveView('evakuasi')}
-              className={`relative z-10 tactical-focus cursor-pointer min-h-[36px] px-4 rounded-lg text-[14px] font-bold transition-colors duration-200 active:scale-95 ${
-                activeView === 'evakuasi'
-                  ? 'text-cmd-ivory'
-                  : 'text-ink-primary hover:text-cmd-navy'
-              }`}
-            >
-              Evakuasi
-            </button>
-          </div>
-
           {/* Auth Button - Mervin */}
           <button
             type="button"
@@ -859,19 +897,7 @@ export function App() {
         </div>
       </header>
 
-      {/* MAIN TACTICAL MAP WORKSPACE OR EVACUATION VIEW */}
-      {activeView === 'evakuasi' ? (
-        <main className="relative flex-1 min-h-0 w-full overflow-hidden">
-          <EvacuationPage
-            isOffline={isOffline}
-            externalFieldReports={fieldReports}
-            volcanoes={effectiveVolcanoList}
-            selectedVolcanoCode={selectedVolcanoCode}
-            onSelectVolcanoCode={(code) => void handleSelectVolcanoCode(code)}
-            onOpenAuth={() => setIsAuthModalOpen(true)}
-          />
-        </main>
-      ) : (
+      {/* MAIN TACTICAL MAP WORKSPACE */}
       <main className="relative flex-1 min-h-0 w-full overflow-hidden">
         {/* FULL-BLEED MAP CANVAS */}
         <div className="absolute inset-0 z-0">
@@ -885,7 +911,7 @@ export function App() {
             selectedVolcanoCode={selectedVolcanoCode}
             selectedVolcano={selectedVolcano}
             trackedUsers={
-              isAdmin
+              isSar
                 ? trackedUsers.map((u) => ({
                     userId: u.id,
                     name: u.name,
@@ -1091,28 +1117,24 @@ export function App() {
           </button>
         )}
       </main>
-      )}
 
-      {/* UNIFIED MOBILE FLOATING LIQUID DOCK (< lg, selalu tampil 4 ikon di Peta & Evakuasi) */}
+      {/* UNIFIED MOBILE FLOATING LIQUID DOCK (< lg, 3 ikon: Peta, Kontrol Peta, Laporan) */}
       <nav
         aria-label="Navigasi taktis mobile PANDU"
         className="lg:hidden pointer-events-none fixed inset-x-3 bottom-3 z-30 flex flex-col gap-2"
       >
-        <div className="pointer-events-auto relative grid grid-cols-4 items-center rounded-2xl border border-cmd-steel bg-cmd-ivory/95 p-1.5 backdrop-blur-sm">
+        <div className="pointer-events-auto relative grid grid-cols-3 items-center rounded-2xl border border-cmd-steel bg-cmd-ivory/95 p-1.5 backdrop-blur-sm">
           <span
             aria-hidden="true"
             style={{
               transform: `translateX(${activeMobileDockIndex * 100}%)`,
             }}
-            className="pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 w-[calc(25%-3px)] rounded-xl bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            className="pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 w-[calc(33.333%-4px)] rounded-xl bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
           />
 
           <button
             type="button"
-            onClick={() => {
-              setActiveView('peta');
-              setMobileSheet('none');
-            }}
+            onClick={() => setMobileSheet('none')}
             aria-label="Peta"
             title="Peta"
             aria-pressed={activeMobileDockIndex === 0}
@@ -1127,37 +1149,12 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => {
-              setMobileSheet('none');
-              setActiveView('evakuasi');
-            }}
-            aria-label="Evakuasi"
-            title="Evakuasi"
-            aria-pressed={activeMobileDockIndex === 1}
-            className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
-              activeMobileDockIndex === 1
-                ? 'text-cmd-ivory scale-105'
-                : 'text-ink-primary hover:text-cmd-navy'
-            }`}
-          >
-            <Navigation className="h-5 w-5" aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (activeView !== 'peta') {
-                setActiveView('peta');
-                setMobileSheet('controls');
-              } else {
-                setMobileSheet((prev) => (prev === 'controls' ? 'none' : 'controls'));
-              }
-            }}
+            onClick={() => setMobileSheet((prev) => (prev === 'controls' ? 'none' : 'controls'))}
             aria-label="Kontrol Peta"
             title="Kontrol Peta"
-            aria-expanded={activeMobileDockIndex === 2}
+            aria-expanded={activeMobileDockIndex === 1}
             className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
-              activeMobileDockIndex === 2
+              activeMobileDockIndex === 1
                 ? 'text-cmd-ivory scale-105'
                 : 'text-ink-primary hover:text-cmd-navy'
             }`}
@@ -1167,19 +1164,12 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => {
-              if (activeView !== 'peta') {
-                setActiveView('peta');
-                setMobileSheet('reports');
-              } else {
-                setMobileSheet((prev) => (prev === 'reports' ? 'none' : 'reports'));
-              }
-            }}
+            onClick={() => setMobileSheet((prev) => (prev === 'reports' ? 'none' : 'reports'))}
             aria-label="Laporan Lapangan"
             title="Laporan Lapangan"
-            aria-expanded={activeMobileDockIndex === 3}
+            aria-expanded={activeMobileDockIndex === 2}
             className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
-              activeMobileDockIndex === 3
+              activeMobileDockIndex === 2
                 ? 'text-cmd-ivory scale-105'
                 : 'text-ink-primary hover:text-cmd-navy'
             }`}
@@ -1187,7 +1177,7 @@ export function App() {
             <Radio className="h-5 w-5" aria-hidden="true" />
             <span
               className={`absolute top-1.5 right-2 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-mono font-bold leading-[18px] text-center tabular-telemetry transition-colors duration-200 ${
-                activeMobileDockIndex === 3
+                activeMobileDockIndex === 2
                   ? 'bg-cmd-ivory text-cmd-navy'
                   : 'bg-cmd-navy text-cmd-ivory'
               }`}

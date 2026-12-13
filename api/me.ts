@@ -19,12 +19,27 @@ function isLocationsScope(request: Request): boolean {
   );
 }
 
+interface UserLocationRecord {
+  userId: string;
+  name: string;
+  role: string;
+  lat: number;
+  lng: number;
+  inDangerZone: boolean;
+  volcanoName: string | null;
+  updatedAt: string;
+}
+
 export async function GET(request: Request): Promise<Response> {
   try {
     if (isLocationsScope(request)) {
-      await requireRole(request, 'ADMIN');
-      const locations = await listUserLocations();
-      return jsonResponse(okPayload(locations), 200);
+      const actor = await requireRole(request, ['ADMIN', 'SAR']);
+      const locations = (await listUserLocations()) as UserLocationRecord[];
+      const visibleLocations =
+        actor.role === 'SAR'
+          ? locations.filter((item: UserLocationRecord) => item.role === 'PUBLIC')
+          : locations.filter((item: UserLocationRecord) => item.userId !== actor.id);
+      return jsonResponse(okPayload(visibleLocations), 200);
     }
 
     const user = await requireUser(request);

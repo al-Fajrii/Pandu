@@ -285,15 +285,32 @@ export async function upsertUserLocation(user, input) {
   };
 }
 
-export async function listUserLocations() {
+export async function clearUserLocation(userId) {
+  if (!userId) return;
   if (!isDatabaseConfigured()) {
-    return Array.from(memoryLocations.values());
+    memoryLocations.delete(userId);
+    return;
+  }
+  try {
+    await dbQuery('DELETE FROM user_locations WHERE user_id = $1', [userId]);
+  } catch {
+    // Abaikan error pembersihan lokasi saat logout
+  }
+}
+
+export async function listUserLocations() {
+  const cutoffMs = Date.now() - 3 * 60_000;
+  if (!isDatabaseConfigured()) {
+    return Array.from(memoryLocations.values()).filter(
+      (entry) => Date.parse(entry.updatedAt) >= cutoffMs
+    );
   }
 
   const res = await dbQuery(
     `SELECT ul.user_id, u.name, u.role, ul.lat, ul.lng, ul.in_danger_zone, ul.volcano_name, ul.updated_at
      FROM user_locations ul
      JOIN users u ON u.id = ul.user_id
+     WHERE ul.updated_at > now() - interval '3 minutes'
      ORDER BY ul.in_danger_zone DESC, ul.updated_at DESC
      LIMIT 100`
   );

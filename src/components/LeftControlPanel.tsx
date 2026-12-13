@@ -31,6 +31,7 @@ import type { UserRole } from '../features/auth/types';
 
 export interface TrackedUserItem {
   id: string;
+  userId?: string;
   name: string;
   role: string;
   lat: number;
@@ -141,7 +142,6 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
 }) => {
   const [activityExpanded, setActivityExpanded] = useState<boolean>(false);
   const canSeeToggles = userRole === 'SAR' || userRole === 'ADMIN';
-  const isAdmin = userRole === 'ADMIN';
 
   const layerControls: Array<{
     key: keyof LayerVisibility;
@@ -626,14 +626,14 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
           )}
         </section>
 
-        {/* 4. PANTAUAN LOKASI PENGGUNA (ADMIN SAJA) */}
-        {isAdmin && (
+        {/* 4. PANTAUAN LOKASI PENGGUNA (ADMIN & SAR) */}
+        {canSeeToggles && (
           <section className="rounded-xl bg-[#83D7EA]/30 border border-[#4688BD]/50 p-3 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Users className="h-3.5 w-3.5 text-[#304B8E]" aria-hidden="true" />
                 <h3 className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#162238]">
-                  PANTAUAN PENGGUNA
+                  {userRole === 'ADMIN' ? 'PANTAUAN PENGGUNA' : 'PANTAUAN WARGA (PUBLIK)'}
                 </h3>
               </div>
               <span className="text-[10px] font-mono font-bold text-[#304B8E]">
@@ -643,13 +643,15 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
 
             {trackedUsers.length === 0 ? (
               <p className="text-[11px] text-[#334A6E] bg-[#F0EFE0] border border-[#4688BD]/50 rounded-lg p-2.5">
-                Belum ada pengguna Publik atau SAR yang membagikan lokasi GPS.
+                {userRole === 'ADMIN'
+                  ? 'Belum ada pengguna Publik atau SAR yang membagikan lokasi GPS.'
+                  : 'Belum ada pengguna Publik yang membagikan lokasi GPS.'}
               </p>
             ) : (
               <div className="space-y-1.5 max-h-52 overflow-y-auto tactical-scroll pr-0.5">
                 {trackedUsers.map((u) => (
                   <div
-                    key={u.id}
+                    key={u.id || u.userId}
                     className={`rounded-lg border p-2 flex items-center justify-between gap-2 ${
                       u.inDangerZone
                         ? 'bg-red-50 border-[#EF4444]'
