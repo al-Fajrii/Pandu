@@ -129,16 +129,18 @@ Catatan keamanan: `MAGMA_BASE_URL`, `MAGMA_APP_ID`, `MAGMA_APP_SECRET`, dan `MAG
 
 ## 2. Integrasi MAGMA Indonesia
 
-Kredensial operasional yang diterima menggunakan base URL `https://vsi.esdm.go.id/data` dengan `MAGMA_APP_ID`, `MAGMA_APP_SECRET`, dan `MAGMA_TOKEN`. Daftar path endpoint dan format header autentikasi di bawah `https://vsi.esdm.go.id/data` wajib diverifikasi dari dokumentasi resmi sebelum dihubungkan ke proxy server (daftar berikut masih acuan awal dan belum diverifikasi untuk skema app-id/token).
+Kredensial operasional menggunakan base URL `https://vsi.esdm.go.id/data` dengan `MAGMA_APP_ID`, `MAGMA_APP_SECRET`, dan `MAGMA_TOKEN`. Endpoint berikut sudah diverifikasi terhadap respons resmi MAGMA Open API v2 (dengan `Authorization: Bearer <token>`):
 
-| Endpoint (belum diverifikasi) | Pemakaian | Cache |
-|-------------------------------|-----------|-------|
-| `POST /login/stakeholder` | Token akses / refresh (bila berlaku) | Selama token berlaku |
-| `GET /v2/volcano/list` | Koordinat gunung api | 24 jam |
-| `GET /v2/volcano/list/status` | Level aktivitas | 2 menit |
-| `GET /v2/volcano/var/{code}` | Rekomendasi aktivitas | 15 menit |
-| `GET /v2/ground-movement/latest` | Kejadian gerakan tanah | 10 menit |
-| `GET /public/geohazard/my-location` | Kerawanan di satu titik | Tidak di-cache |
+| Endpoint (terverifikasi) | Pemakaian | Cache |
+|--------------------------|-----------|-------|
+| `POST /api/login/stakeholder?app_id=...&secret_key=...` | Token akses `Bearer` dan `expired_at` | Selama token berlaku |
+| `GET /api/v2/volcano/var` | Daftar 69 gunung api aktif, koordinat, dan status | 2 menit |
+| `GET /api/v2/volcano/list/status` | Ringkasan gunung api per level aktivitas (1-4) | 2 menit |
+| `GET /api/v2/volcano/var/{code}` | Detail laporan terakhir, klimatologi, gempa, dan rekomendasi resmi | 15 menit |
+| `GET /api/v2/ground-movement/latest` | Tanggapan kejadian gerakan tanah terbaru | 10 menit |
+| `GET /api/v2/press-release` | Daftar laporan khusus / siaran pers PVMBG | 15 menit |
+| `GET /api/public/geohazard/my-location?lat=...&lng=...` | Kerawanan gunung api dan gerakan tanah di satu titik (dipanggil via `POST /api/magma/my-location` dari client) | Tidak di-cache |
+| `GET /api/public/geohazard/map-layer/layers` | Daftar layer geospasial (mengembalikan `layers: []` pada akun stakeholder; poligon KRB memakai seed resmi BIG/PVMBG dan input `MANUAL`) | 24 jam |
 
 Aturan:
 

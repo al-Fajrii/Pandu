@@ -162,7 +162,7 @@ export function validateMagmaVolcanoList(raw: unknown): MagmaVolcanoItem[] | nul
       province: entry.province,
       lat: entry.lat,
       lng: entry.lng,
-      elevationM: entry.elevationM,
+      elevationM: typeof entry.elevationM === 'number' ? entry.elevationM : undefined,
     });
   }
 

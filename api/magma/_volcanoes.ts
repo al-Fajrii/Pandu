@@ -1,10 +1,9 @@
-import { readFile } from 'node:fs/promises';
-import path from 'node:path';
+import volcanoListMockJson from '../../mocks/magma/volcano-list.json' with { type: 'json' };
 import {
   mapMagmaVarListToVolcanoSummaries,
   validateMagmaVarListResponse,
-} from '../../src/features/hazard-map/server.ts';
-import type { VolcanoSummary } from '../../src/types/tactical.ts';
+} from '../../src/features/hazard-map/server';
+import type { VolcanoSummary } from '../../src/types/tactical';
 import {
   fetchMagmaWithBearerRetry,
   jsonResponse,
@@ -12,7 +11,7 @@ import {
   readMagmaProcessEnv,
   type MagmaServerEnv,
   type MagmaTokenCacheEntry,
-} from './_auth.ts';
+} from './_auth';
 
 export interface MagmaVolcanoesHandlerDeps {
   env?: MagmaServerEnv;
@@ -29,9 +28,7 @@ function isMagmaMockEnv(): boolean {
 }
 
 async function loadSimulatedVolcanoes(now: Date): Promise<VolcanoSummary[]> {
-  const filePath = path.resolve(process.cwd(), 'mocks/magma/volcano-list.json');
-  const raw: unknown = JSON.parse(await readFile(filePath, 'utf8'));
-  const list = validateMagmaVarListResponse(raw);
+  const list = validateMagmaVarListResponse(volcanoListMockJson);
   if (!list) {
     throw new Error('Data simulasi gunung api tidak valid');
   }

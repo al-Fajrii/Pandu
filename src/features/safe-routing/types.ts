@@ -69,6 +69,7 @@ export type SafeRouteResultItem = {
   path: LineString;
   viaPoints: LatLng[];
   mode: TravelMode;
+  isAutomatic?: boolean;
 };
 
 /** Input payload for POST /api/routes/search equivalent. */
@@ -85,6 +86,10 @@ export type SearchRoutesData = {
   isSimulationData: boolean;
   zonesUpdatedAt: string | null;
   reportsUpdatedAt: string | null;
+};
+
+export type AutomaticRouteSearchData = SearchRoutesData & {
+  isAutomatic: true;
 };
 
 /** Input payload for SAR creating a curated verified route. */

@@ -149,6 +149,12 @@ export function GoogleMapsModal({
             </div>
           ) : null}
 
+          {route.isAutomatic ? (
+            <div className="inline-block rounded-md border border-hazard-yellow bg-cmd-well px-2.5 py-1 text-[14px] text-ink-primary">
+              Rute otomatis - belum terverifikasi petugas
+            </div>
+          ) : null}
+
           <div
             role="alert"
             className="flex items-start gap-2.5 rounded-md border-2 border-hazard-red bg-cmd-well p-3 text-[16px] text-ink-primary"
@@ -180,7 +186,11 @@ export function GoogleMapsModal({
               </div>
             </div>
             <p className="mt-2 text-[14px] text-ink-muted">
-              Sumber: Rute terverifikasi petugas SAR (diperbarui{' '}
+              Sumber:{' '}
+              {route.isAutomatic
+                ? 'KRB BIG + status MAGMA; OpenStreetMap/OSRM (otomatis, belum terverifikasi)'
+                : 'KRB BIG + status MAGMA + rute terverifikasi petugas SAR'}{' '}
+              ({route.isAutomatic ? 'dihitung' : 'diperbarui'}{' '}
               {formatVerifiedTime(route.verifiedAt)} WIB)
             </p>
           </div>

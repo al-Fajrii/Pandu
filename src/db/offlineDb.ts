@@ -1,5 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import type { AuthSessionRecord, AuthUserRecord } from '../features/auth/types';
+import type { LaharCorridorCacheRecord } from '../shared/contracts/geo';
 import type {
   EvacuationRouteResult,
   HazardZoneRecord,
@@ -14,6 +15,7 @@ class MagmaSarOfflineDB extends Dexie {
   syncQueue!: Table<SyncQueueItem, number>;
   authUsers!: Table<AuthUserRecord, string>;
   authSessions!: Table<AuthSessionRecord, string>;
+  laharCorridors!: Table<LaharCorridorCacheRecord, string>;
 
   constructor() {
     super('MagmaSarTacticalDB');
@@ -32,6 +34,16 @@ class MagmaSarOfflineDB extends Dexie {
       syncQueue: '++id, action, createdAt',
       authUsers: 'id, &email, role, createdAt',
       authSessions: 'id, userId, expiresAt',
+    });
+
+    this.version(3).stores({
+      hazardZones: 'id, type, severity, updatedAt',
+      roadReports: 'id, type, timestamp, synced, isBlocking',
+      cachedRoutes: 'id, originId, destinationId, calculatedAt',
+      syncQueue: '++id, action, createdAt',
+      authUsers: 'id, &email, role, createdAt',
+      authSessions: 'id, userId, expiresAt',
+      laharCorridors: 'code, updatedAt',
     });
   }
 }
@@ -96,4 +108,16 @@ export async function removeSyncItem(id: number): Promise<void> {
 
 export async function markReportAsSynced(reportId: string): Promise<void> {
   await offlineDb.roadReports.update(reportId, { synced: true });
+}
+
+export async function saveLaharCorridorsCache(
+  record: LaharCorridorCacheRecord
+): Promise<void> {
+  await offlineDb.laharCorridors.put(record);
+}
+
+export async function getLaharCorridorsCache(
+  code: string
+): Promise<LaharCorridorCacheRecord | undefined> {
+  return offlineDb.laharCorridors.get(code.toUpperCase());
 }
