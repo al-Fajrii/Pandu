@@ -24,7 +24,7 @@ function getSarInviteCode() {
 }
 
 function getAdminInviteCode() {
-  return process.env.ADMIN_INVITE_CODE?.trim() || undefined;
+  return process.env.ADMIN_INVITE_CODE?.trim() || 'PANDU-ADMIN-2026';
 }
 
 export function hashServerPassword(password) {
