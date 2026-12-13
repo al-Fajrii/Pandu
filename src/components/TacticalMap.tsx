@@ -2,15 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { FeatureCollection, Geometry } from 'geojson';
-import { Crosshair, Info, Minus, Mountain, Plus, ShieldAlert, TriangleAlert, X } from 'lucide-react';
+import { Info, Minus, Mountain, Plus, ShieldAlert, TriangleAlert, X } from 'lucide-react';
 import { getMerapiOsmRoadGeoJson } from '../data/merapiOsmRoadGraph';
 import { buildVolcanoKrbGeoJson, getKrbVolcano, KRB_SOURCE } from '../data/krbZones';
-import type { MagmaMyLocationResponse } from '../features/hazard-map/server.ts';
 import { MAP_TOKENS, ZONE_PAINT_SPECS } from '../features/hazard-map/tokens.ts';
-import {
-  checkMagmaLocationAwareness,
-  loadSimulatedMagmaBulletins,
-} from '../services/magmaService';
+import { loadSimulatedMagmaBulletins } from '../services/magmaService';
 import type {
   EvacuationRouteResult,
   HazardZoneRecord,
@@ -471,14 +467,6 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 }) => {
   const [showZoneLabels, setShowZoneLabels] = useState<boolean>(true);
   const [showMagmaInfo, setShowMagmaInfo] = useState<boolean>(false);
-  const [inspectLocationMode, setInspectLocationMode] = useState<boolean>(false);
-  const [locationResult, setLocationResult] = useState<{
-    coords: [number, number];
-    data: MagmaMyLocationResponse | null;
-    isSimulated: boolean;
-  } | null>(null);
-  const inspectModeRef = useRef<boolean>(inspectLocationMode);
-  inspectModeRef.current = inspectLocationMode;
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const styleReadyRef = useRef<boolean>(false);
@@ -668,21 +656,6 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
 
     map.on('zoom', () => {
       setShowZoneLabels(map.getZoom() >= 10.6);
-    });
-
-    map.on('click', (event) => {
-      if (!inspectModeRef.current) return;
-      const lat = Number(event.lngLat.lat.toFixed(5));
-      const lng = Number(event.lngLat.lng.toFixed(5));
-      setInspectLocationMode(false);
-      const offline = typeof navigator !== 'undefined' ? !navigator.onLine : false;
-      void checkMagmaLocationAwareness(lat, lng, offline).then((res) => {
-        setLocationResult({
-          coords: [lat, lng],
-          data: res.data,
-          isSimulated: res.isSimulated,
-        });
-      });
     });
 
     map.on('style.load', () => {
@@ -974,11 +947,19 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         inner.appendChild(badge);
         inner.appendChild(textSpan);
       } else {
-        badge.className = `inline-flex items-center justify-center px-2 py-0.5 rounded-[4px] bg-cmd-ivory border-2 border-safe-emerald text-[14px] font-bold text-ink-primary whitespace-nowrap ${
+        badge.className = `h-3.5 w-3.5 rounded-full bg-safe-emerald border-2 border-cmd-ivory ${
           isSelected ? 'outline outline-[3px] outline-cmd-navy' : ''
         }`;
-        badge.textContent = 'Aman';
         inner.appendChild(badge);
+
+        const coordSpan = document.createElement('span');
+        coordSpan.className = `${
+          isSelected
+            ? 'inline-block'
+            : 'hidden group-hover:inline-block group-focus-visible:inline-block'
+        } absolute left-11 z-20 px-2 py-0.5 rounded-[4px] bg-cmd-ivory border-2 border-safe-emerald text-[14px] font-mono font-bold text-ink-primary whitespace-nowrap`;
+        coordSpan.textContent = `${rep.coordinates[1].toFixed(4)}, ${rep.coordinates[0].toFixed(4)}`;
+        inner.appendChild(coordSpan);
       }
       el.appendChild(inner);
 
@@ -1039,6 +1020,132 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
     });
   };
 
+  const magmaInfoPanelBody = (
+    <>
+      <div className="flex items-center justify-between gap-2 border-b border-cmd-steel pb-2">
+        <span className="text-[16px] font-bold text-ink-primary">
+          Data Resmi MAGMA v2 {magmaBulletins.isSimulated ? '(Data simulasi)' : ''}
+        </span>
+        <button
+          type="button"
+          onClick={() => setShowMagmaInfo(false)}
+          aria-label="Tutup info MAGMA"
+          className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-[4px] border-2 border-cmd-steel bg-cmd-well text-ink-primary focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      {magmaBulletins.statusList && (
+        <div className="space-y-1">
+          <div className="font-bold">Status Gunung Api Nasional</div>
+          <div className="grid grid-cols-2 gap-1.5">
+            {magmaBulletins.statusList.latest.map((bucket) => (
+              <div
+                key={bucket.level}
+                className="rounded-[4px] bg-cmd-well border border-cmd-steel p-2"
+              >
+                <div className="font-bold">{bucket.status}</div>
+                <div className="text-ink-muted">{bucket.jumlah} gunung</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {sortedVolcanoes.length > 0 && (
+        <div className="space-y-1 border-t border-cmd-steel pt-2">
+          <div className="font-bold">
+            Daftar Gunung Api ({sortedVolcanoes.length})
+            {volcanoesAreSimulated ? ' - Data simulasi' : ''}
+          </div>
+          <ul className="space-y-1">
+            {sortedVolcanoes.map((volcano) => (
+              <li
+                key={volcano.code}
+                className="flex items-start justify-between gap-2 rounded-[4px] bg-cmd-well border border-cmd-steel px-2 py-1"
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectVolcano?.(volcano)}
+                  aria-label={`Tampilkan status ${volcano.name}`}
+                  className="min-w-0 flex-1 rounded-[4px] text-left hover:underline focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy"
+                >
+                  <span className="block truncate font-bold">{volcano.name}</span>
+                  <span className="block truncate text-ink-muted">
+                    {volcano.province} -{' '}
+                    {getKrbVolcano(volcano.code) ? 'KRB resmi' : 'skematik'}
+                  </span>
+                </button>
+                <span
+                  className={`shrink-0 rounded-[4px] px-1.5 py-0.5 text-[12px] font-bold ${
+                    volcano.statusCode >= 3
+                      ? 'bg-hazard-red text-cmd-ivory'
+                      : volcano.statusCode === 2
+                        ? 'bg-hazard-yellow text-ink-primary'
+                        : 'bg-cmd-steel text-cmd-ivory'
+                  }`}
+                >
+                  {volcano.alertLevel.replace('Level ', '')}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {volcanoes.length > 0 && (
+        <div className="space-y-1 border-t border-cmd-steel pt-2">
+          <div className="font-bold">Zona KRB Resmi (AMAN/WASPADA/BAHAYA)</div>
+          <div className="text-ink-muted">
+            {krbCoverage.withKrb}/{krbCoverage.total} gunung memakai poligon KRB Badan Geologi
+            (BIG). Gunung tanpa poligon resmi ditampilkan sebagai cincin skematik.
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            <span className="rounded-[4px] border border-safe-emerald bg-safe-emerald/20 px-1.5 py-0.5 font-bold">
+              AMAN (KRB I): {krbLevelCoverage[1]} zona
+            </span>
+            <span className="rounded-[4px] border border-hazard-yellow bg-hazard-yellow/20 px-1.5 py-0.5 font-bold">
+              WASPADA (KRB II): {krbLevelCoverage[2]} zona
+            </span>
+            <span className="rounded-[4px] border border-hazard-red bg-hazard-red/20 px-1.5 py-0.5 font-bold">
+              BAHAYA (KRB III): {krbLevelCoverage[3]} zona
+            </span>
+          </div>
+          <div className="text-ink-muted">
+            AMAN di sini = KRB I (risiko terendah), bukan area bebas bahaya.
+          </div>
+          <div className="text-ink-muted">
+            Sumber: {KRB_SOURCE.name}, diambil {KRB_SOURCE.retrievedAt}.
+          </div>
+        </div>
+      )}
+
+      {magmaBulletins.groundMovement && (
+        <div className="space-y-1 border-t border-cmd-steel pt-2">
+          <div className="font-bold">Gerakan Tanah Terbaru</div>
+          <div className="text-ink-primary">{magmaBulletins.groundMovement.judul}</div>
+          <div className="text-ink-muted">
+            {magmaBulletins.groundMovement.pelapor} - {magmaBulletins.groundMovement.updated_at}
+          </div>
+        </div>
+      )}
+
+      {magmaBulletins.pressReleases.length > 0 && (
+        <div className="space-y-1 border-t border-cmd-steel pt-2">
+          <div className="font-bold">Laporan Khusus Terbaru</div>
+          <div className="text-ink-primary">{magmaBulletins.pressReleases[0].title}</div>
+          <div className="text-ink-muted">
+            {magmaBulletins.pressReleases[0].volcano.name}
+            {magmaBulletins.pressReleases[0].letter_number
+              ? ` (${magmaBulletins.pressReleases[0].letter_number})`
+              : ''}
+          </div>
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div className="relative h-full w-full bg-cmd-ivory text-ink-primary">
       <div ref={mapContainerRef} className="h-full w-full" />
@@ -1078,192 +1185,83 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           <Mountain className="h-4 w-4" aria-hidden="true" />
           <span>Semua Gunung Api</span>
         </button>
-
-        <button
-          type="button"
-          onClick={() => setInspectLocationMode((prev) => !prev)}
-          aria-pressed={inspectLocationMode}
-          className={`min-h-[48px] px-3 py-1 rounded-[4px] border-2 flex items-center gap-1.5 text-[14px] font-bold cursor-pointer focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy focus-visible:outline-offset-2 transition-[opacity,transform] duration-150 ${
-            inspectLocationMode
-              ? 'bg-cmd-navy border-cmd-navy text-cmd-ivory'
-              : 'bg-cmd-ivory border-cmd-steel text-ink-primary hover:bg-cmd-well'
-          }`}
-        >
-          <Crosshair className="h-4 w-4" aria-hidden="true" />
-          <span>{inspectLocationMode ? 'Klik titik di peta' : 'Cek Titik MAGMA'}</span>
-        </button>
       </div>
 
-      {/* Ringkasan Buletin Resmi MAGMA (list/status, ground-movement/latest, press-release) */}
+      {/* Stack atas Mobile (< md): Kotak Legenda + Tombol Info MAGMA & Semua Gunung Api + Panel Info */}
+      <div className="pointer-events-none md:hidden absolute top-3 inset-x-3 bottom-[88px] z-20 flex flex-col gap-2">
+        <aside
+          aria-label="Legenda peta mobile"
+          className="pointer-events-auto shrink-0 rounded-lg bg-cmd-ivory border border-cmd-steel px-3 py-2 space-y-1.5 text-[14px] text-ink-primary"
+        >
+          <div className="flex items-center gap-1.5 font-bold">
+            <ShieldAlert className="h-4 w-4 text-ink-primary shrink-0" aria-hidden="true" />
+            <span>Legenda Peta</span>
+          </div>
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="h-3.5 w-4 rounded-[4px] bg-hazard-red/55 border-[3px] border-hazard-red shrink-0" />
+              <span className="font-bold truncate">BAHAYA (KRB III)</span>
+            </div>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="h-3.5 w-4 rounded-[4px] bg-hazard-yellow/40 border-2 border-dashed border-hazard-yellow shrink-0" />
+              <span className="font-bold truncate">WASPADA (KRB II)</span>
+            </div>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="h-3.5 w-4 rounded-[4px] bg-safe-emerald/25 border-2 border-dotted border-safe-emerald shrink-0" />
+              <span className="font-bold truncate">AMAN (KRB I)</span>
+            </div>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="h-1.5 w-4 rounded-[4px] bg-safe-emerald shrink-0" />
+              <span className="font-bold truncate">Rute SAR</span>
+            </div>
+          </div>
+        </aside>
+
+        <div className="pointer-events-auto shrink-0 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setShowMagmaInfo((prev) => !prev)}
+            aria-expanded={showMagmaInfo}
+            className={`min-h-[48px] px-3 py-1.5 rounded-lg border flex items-center justify-center gap-1.5 text-[14px] font-bold cursor-pointer focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy focus-visible:outline-offset-2 transition-[opacity,transform] duration-150 ${
+              showMagmaInfo
+                ? 'bg-cmd-navy border-cmd-navy text-cmd-ivory'
+                : 'bg-cmd-ivory border-cmd-steel text-ink-primary hover:bg-cmd-well'
+            }`}
+          >
+            <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Info MAGMA</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleFitAllVolcanoes}
+            disabled={volcanoes.length === 0}
+            className="min-h-[48px] px-3 py-1.5 rounded-lg border border-cmd-steel bg-cmd-ivory text-ink-primary flex items-center justify-center gap-1.5 text-[14px] font-bold cursor-pointer hover:bg-cmd-well disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy focus-visible:outline-offset-2 transition-[opacity,transform] duration-150"
+          >
+            <Mountain className="h-4 w-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">Semua Gunung Api</span>
+          </button>
+        </div>
+
+        {showMagmaInfo && (
+          <section
+            aria-label="Ringkasan data MAGMA Indonesia"
+            className="pointer-events-auto flex-1 min-h-0 overflow-y-auto rounded-lg bg-cmd-ivory border-2 border-cmd-steel p-3 space-y-3 text-[14px] text-ink-primary"
+          >
+            {magmaInfoPanelBody}
+          </section>
+        )}
+      </div>
+
+      {/* Ringkasan Buletin Resmi MAGMA (Desktop md+) */}
       {showMagmaInfo && (
         <section
           aria-label="Ringkasan data MAGMA Indonesia"
-          className={`pointer-events-auto absolute top-20 z-20 max-w-[360px] max-h-[60vh] overflow-y-auto rounded-[4px] bg-cmd-ivory border-2 border-cmd-steel p-3 space-y-3 text-[14px] text-ink-primary ${
+          className={`pointer-events-auto hidden md:block absolute top-20 z-20 max-w-[360px] max-h-[60vh] overflow-y-auto rounded-[4px] bg-cmd-ivory border-2 border-cmd-steel p-3 space-y-3 text-[14px] text-ink-primary ${
             leftSidebarOpen ? 'lg:left-[318px] left-4' : 'left-4'
           }`}
         >
-          <div className="flex items-center justify-between gap-2 border-b border-cmd-steel pb-2">
-            <span className="text-[16px] font-bold text-ink-primary">
-              Data Resmi MAGMA v2 {magmaBulletins.isSimulated ? '(Data simulasi)' : ''}
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowMagmaInfo(false)}
-              aria-label="Tutup info MAGMA"
-              className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-[4px] border-2 border-cmd-steel bg-cmd-well text-ink-primary focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-
-          {magmaBulletins.statusList && (
-            <div className="space-y-1">
-              <div className="font-bold">Status Gunung Api Nasional</div>
-              <div className="grid grid-cols-2 gap-1.5">
-                {magmaBulletins.statusList.latest.map((bucket) => (
-                  <div
-                    key={bucket.level}
-                    className="rounded-[4px] bg-cmd-well border border-cmd-steel p-2"
-                  >
-                    <div className="font-bold">{bucket.status}</div>
-                    <div className="text-ink-muted">{bucket.jumlah} gunung</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {sortedVolcanoes.length > 0 && (
-            <div className="space-y-1 border-t border-cmd-steel pt-2">
-              <div className="font-bold">
-                Daftar Gunung Api ({sortedVolcanoes.length})
-                {volcanoesAreSimulated ? ' - Data simulasi' : ''}
-              </div>
-              <ul className="space-y-1">
-                {sortedVolcanoes.map((volcano) => (
-                  <li
-                    key={volcano.code}
-                    className="flex items-start justify-between gap-2 rounded-[4px] bg-cmd-well border border-cmd-steel px-2 py-1"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSelectVolcano?.(volcano)}
-                      aria-label={`Tampilkan status ${volcano.name}`}
-                      className="min-w-0 flex-1 rounded-[4px] text-left hover:underline focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-cmd-navy"
-                    >
-                      <span className="block truncate font-bold">{volcano.name}</span>
-                      <span className="block truncate text-ink-muted">
-                        {volcano.province} -{' '}
-                        {getKrbVolcano(volcano.code) ? 'KRB resmi' : 'skematik'}
-                      </span>
-                    </button>
-                    <span
-                      className={`shrink-0 rounded-[4px] px-1.5 py-0.5 text-[12px] font-bold ${
-                        volcano.statusCode >= 3
-                          ? 'bg-hazard-red text-cmd-ivory'
-                          : volcano.statusCode === 2
-                            ? 'bg-hazard-yellow text-ink-primary'
-                            : 'bg-cmd-steel text-cmd-ivory'
-                      }`}
-                    >
-                      {volcano.alertLevel.replace('Level ', '')}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {volcanoes.length > 0 && (
-            <div className="space-y-1 border-t border-cmd-steel pt-2">
-              <div className="font-bold">Zona KRB Resmi (AMAN/WASPADA/BAHAYA)</div>
-              <div className="text-ink-muted">
-                {krbCoverage.withKrb}/{krbCoverage.total} gunung memakai poligon KRB Badan
-                Geologi (BIG). Gunung tanpa poligon resmi ditampilkan sebagai cincin skematik.
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                <span className="rounded-[4px] border border-safe-emerald bg-safe-emerald/20 px-1.5 py-0.5 font-bold">
-                  AMAN (KRB I): {krbLevelCoverage[1]} zona
-                </span>
-                <span className="rounded-[4px] border border-hazard-yellow bg-hazard-yellow/20 px-1.5 py-0.5 font-bold">
-                  WASPADA (KRB II): {krbLevelCoverage[2]} zona
-                </span>
-                <span className="rounded-[4px] border border-hazard-red bg-hazard-red/20 px-1.5 py-0.5 font-bold">
-                  BAHAYA (KRB III): {krbLevelCoverage[3]} zona
-                </span>
-              </div>
-              <div className="text-ink-muted">
-                AMAN di sini = KRB I (risiko terendah), bukan area bebas bahaya.
-              </div>
-              <div className="text-ink-muted">
-                Sumber: {KRB_SOURCE.name}, diambil {KRB_SOURCE.retrievedAt}.
-              </div>
-            </div>
-          )}
-
-          {magmaBulletins.groundMovement && (
-            <div className="space-y-1 border-t border-cmd-steel pt-2">
-              <div className="font-bold">Gerakan Tanah Terbaru</div>
-              <div className="text-ink-primary">{magmaBulletins.groundMovement.judul}</div>
-              <div className="text-ink-muted">
-                {magmaBulletins.groundMovement.pelapor} - {magmaBulletins.groundMovement.updated_at}
-              </div>
-            </div>
-          )}
-
-          {magmaBulletins.pressReleases.length > 0 && (
-            <div className="space-y-1 border-t border-cmd-steel pt-2">
-              <div className="font-bold">Laporan Khusus Terbaru</div>
-              <div className="text-ink-primary">{magmaBulletins.pressReleases[0].title}</div>
-              <div className="text-ink-muted">
-                {magmaBulletins.pressReleases[0].volcano.name}
-                {magmaBulletins.pressReleases[0].letter_number
-                  ? ` (${magmaBulletins.pressReleases[0].letter_number})`
-                  : ''}
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Hasil Cek Lokasi MAGMA (/api/public/geohazard/my-location) */}
-      {locationResult && locationResult.data && (
-        <section
-          aria-label="Hasil kerawanan titik MAGMA"
-          className={`pointer-events-auto absolute top-20 z-20 max-w-[340px] rounded-[4px] bg-cmd-ivory border-2 border-cmd-navy p-3 space-y-1.5 text-[14px] text-ink-primary ${
-            rightSidebarOpen ? 'lg:right-[336px] right-4' : 'right-4'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[16px] font-bold">
-              Cek Lokasi {locationResult.isSimulated ? '(Data simulasi)' : ''}
-            </span>
-            <button
-              type="button"
-              onClick={() => setLocationResult(null)}
-              aria-label="Tutup hasil lokasi"
-              className="min-h-[48px] min-w-[48px] flex items-center justify-center rounded-[4px] border-2 border-cmd-steel bg-cmd-well text-ink-primary"
-            >
-              <X className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-          <div className="text-ink-muted">
-            Wilayah: {locationResult.data.kab_kota}, {locationResult.data.provinsi}
-          </div>
-          {locationResult.data.volcano && (
-            <div className="rounded-[4px] bg-cmd-well border-l-4 border-hazard-red p-2">
-              <div className="font-bold">KRB Gunung Api: {locationResult.data.volcano.namobj}</div>
-              <div className="text-ink-muted">{locationResult.data.volcano.remark}</div>
-            </div>
-          )}
-          {locationResult.data.ground_movement && (
-            <div className="rounded-[4px] bg-cmd-well border-l-4 border-hazard-yellow p-2">
-              <div className="font-bold">
-                Gerakan Tanah: {locationResult.data.ground_movement.unsur}
-              </div>
-              <div className="text-ink-muted">{locationResult.data.ground_movement.keterangan}</div>
-            </div>
-          )}
+          {magmaInfoPanelBody}
         </section>
       )}
 
@@ -1303,21 +1301,21 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         </div>
       </div>
 
-      {/* Legenda selalu terlihat: bar atas ringkas di mobile, kartu kanan bawah di md+ */}
+      {/* Legenda selalu terlihat di Desktop (md+): kartu kanan bawah */}
       <aside
         aria-label="Legenda peta dan batasan resmi"
-        className={`pointer-events-auto absolute top-3 left-3 right-3 md:top-auto md:left-auto md:bottom-4 z-10 md:max-w-[330px] transition-all duration-200 ease-out ${
-          rightSidebarOpen ? 'lg:right-[336px] md:right-3' : 'md:right-3'
+        className={`pointer-events-auto hidden md:block absolute bottom-4 z-10 max-w-[330px] transition-all duration-200 ease-out ${
+          rightSidebarOpen ? 'lg:right-[336px] right-3' : 'right-3'
         }`}
       >
         <div className="rounded-lg bg-cmd-ivory border border-cmd-steel px-3 py-2 space-y-1.5 text-[14px] text-ink-primary">
-          <div className="hidden md:flex items-center justify-between gap-2 font-bold">
+          <div className="flex items-center justify-between gap-2 font-bold">
             <span className="flex items-center gap-1.5">
               <ShieldAlert className="h-4 w-4 text-ink-primary shrink-0" aria-hidden="true" />
               <span>Legenda Peta</span>
             </span>
           </div>
-          <div className="flex flex-wrap md:grid md:grid-cols-2 gap-x-3 gap-y-1">
+          <div className="grid grid-cols-2 gap-x-3 gap-y-1">
             <div className="flex items-center gap-1.5">
               <span className="h-3.5 w-4 rounded-[4px] bg-hazard-red/55 border-[3px] border-hazard-red shrink-0" />
               <span className="font-bold">BAHAYA (KRB III)</span>
@@ -1334,16 +1332,16 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               <span className="h-1.5 w-4 rounded-[4px] bg-safe-emerald shrink-0" />
               <span className="font-bold">Rute SAR</span>
             </div>
-            <div className="hidden md:flex items-center gap-1.5 col-span-2">
+            <div className="flex items-center gap-1.5 col-span-2">
               <TriangleAlert className="h-4 w-4 text-ink-primary shrink-0" aria-hidden="true" />
               <span className="font-bold">Terblokir (klik pin untuk detail)</span>
             </div>
           </div>
-          <div className="hidden md:block pt-1 border-t border-cmd-steel text-[14px] text-ink-muted">
+          <div className="pt-1 border-t border-cmd-steel text-[14px] text-ink-muted">
             AMAN = KRB I (risiko terendah), bukan area bebas bahaya. Area tanpa zona bukan Zona
             Aman.
           </div>
-          <div className="hidden md:block text-[14px] text-ink-muted">
+          <div className="text-[14px] text-ink-muted">
             Pandu bukan kanal peringatan resmi. Ikuti arahan BPBD, PVMBG, dan petugas setempat.
           </div>
         </div>
