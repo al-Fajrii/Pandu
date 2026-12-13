@@ -1,6 +1,7 @@
 import { offlineDb } from '../../../db/offlineDb.ts';
 import { getClientEnv } from '../../../shared/lib/env.ts';
-import { AppHttpError } from '../../../shared/lib/http.ts';
+import { AppHttpError, type ApiErrorCode } from '../../../shared/lib/http.ts';
+import { isNavigatorOnline } from '../../../shared/lib/pwa-status.ts';
 import { checkRateLimit } from '../../../shared/lib/rate-limit.ts';
 import type {
   AuthSessionRecord,
@@ -12,9 +13,76 @@ import type {
 } from '../types';
 
 const ACTIVE_SESSION_STORAGE_KEY = 'pandu_active_session_id';
+const CACHED_USER_STORAGE_KEY = 'pandu_cached_user';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24;
 const REGISTER_LOGIN_LIMIT = 5;
 const RATE_WINDOW_MS = 60_000;
+
+async function tryServerAuth<T>(
+  path: string,
+  init: RequestInit
+): Promise<{ handled: true; data: T } | { handled: false }> {
+  if (typeof window === 'undefined' || !isNavigatorOnline()) {
+    return { handled: false };
+  }
+
+  const { apiBaseUrl } = getClientEnv();
+  try {
+    const res = await fetch(`${apiBaseUrl}${path}`, {
+      ...init,
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init.headers ?? {}),
+      },
+    });
+
+    if (res.status === 404 || res.status === 502 || res.status === 503) {
+      return { handled: false };
+    }
+
+    const payload = (await res.json()) as
+      | { data: T }
+      | { error?: { code?: ApiErrorCode; message?: string } };
+
+    if (!res.ok) {
+      const errObj = 'error' in payload ? payload.error : undefined;
+      throw new AppHttpError(
+        res.status,
+        errObj?.code ?? 'BAD_REQUEST',
+        errObj?.message ?? 'Permintaan autentikasi gagal.'
+      );
+    }
+
+    if ('data' in payload) {
+      return { handled: true, data: payload.data };
+    }
+    return { handled: false };
+  } catch (err) {
+    if (err instanceof AppHttpError) throw err;
+    return { handled: false };
+  }
+}
+
+function saveCachedServerUser(user: AuthUser | null): void {
+  if (typeof window === 'undefined') return;
+  if (!user) {
+    window.localStorage.removeItem(CACHED_USER_STORAGE_KEY);
+  } else {
+    window.localStorage.setItem(CACHED_USER_STORAGE_KEY, JSON.stringify(user));
+  }
+}
+
+function readCachedServerUser(): AuthUser | null {
+  if (typeof window === 'undefined') return null;
+  const raw = window.localStorage.getItem(CACHED_USER_STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as AuthUser;
+  } catch {
+    return null;
+  }
+}
 
 export interface AuthStore {
   findUserByEmail(email: string): Promise<AuthUserRecord | undefined>;
@@ -128,6 +196,17 @@ export async function registerUser(
   const store = options?.store ?? dexieAuthStore;
   const expectedInviteCode = options?.expectedInviteCode ?? getClientEnv().sarInviteCode;
 
+  if (!options?.store) {
+    const serverRes = await tryServerAuth<AuthUser>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    if (serverRes.handled) {
+      saveCachedServerUser(serverRes.data);
+      return serverRes.data;
+    }
+  }
+
   checkRateLimit(
     options?.rateLimitKey ?? 'auth:register',
     REGISTER_LOGIN_LIMIT,
@@ -195,6 +274,17 @@ export async function loginUser(
   const now = options?.now ?? new Date();
   const store = options?.store ?? dexieAuthStore;
 
+  if (!options?.store) {
+    const serverRes = await tryServerAuth<AuthUser>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    if (serverRes.handled) {
+      saveCachedServerUser(serverRes.data);
+      return serverRes.data;
+    }
+  }
+
   checkRateLimit(
     options?.rateLimitKey ?? 'auth:login',
     REGISTER_LOGIN_LIMIT,
@@ -226,6 +316,16 @@ export async function loginUser(
 }
 
 export async function logoutUser(store: AuthStore = dexieAuthStore): Promise<void> {
+  if (store === dexieAuthStore) {
+    try {
+      await tryServerAuth<{ loggedOut: boolean }>('/api/auth/logout', {
+        method: 'POST',
+      });
+    } catch {
+      // Abaikan error jaringan saat keluar di mode offline
+    }
+    saveCachedServerUser(null);
+  }
   const activeId = store.getActiveSessionId();
   if (activeId) {
     await store.deleteSession(activeId);
@@ -239,6 +339,28 @@ export async function getCurrentUser(options?: {
 }): Promise<AuthUser | null> {
   const now = options?.now ?? new Date();
   const store = options?.store ?? dexieAuthStore;
+
+  if (!options?.store && typeof window !== 'undefined') {
+    if (isNavigatorOnline()) {
+      try {
+        const serverRes = await tryServerAuth<AuthUser>('/api/me', {
+          method: 'GET',
+        });
+        if (serverRes.handled) {
+          saveCachedServerUser(serverRes.data);
+          return serverRes.data;
+        }
+      } catch (err) {
+        if (err instanceof AppHttpError && err.status === 401) {
+          saveCachedServerUser(null);
+        }
+      }
+    } else {
+      const cached = readCachedServerUser();
+      if (cached) return cached;
+    }
+  }
+
   const activeId = store.getActiveSessionId();
   if (!activeId) return null;
 

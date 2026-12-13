@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertOctagon,
   Compass,
   Map as MapIcon,
   Navigation,
@@ -546,17 +545,11 @@ export function App() {
       <header className="relative z-30 shrink-0 bg-cmd-ivory border-b border-cmd-steel px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         {/* Left: PANDU Emblem + Title */}
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <div
-            aria-hidden="true"
-            className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full bg-cmd-well border-2 border-cmd-navy"
-          >
-            <svg viewBox="0 0 36 36" className="h-6 w-6 sm:h-7 sm:w-7">
-              <circle cx="18" cy="18" r="15" className="fill-cmd-ivory stroke-cmd-steel" strokeWidth="1.6" />
-              <path d="M18 7.5 L25.5 23.5 L10.5 23.5 Z" className="fill-cmd-navy" />
-              <path d="M18 13 L21.8 21.5 L14.2 21.5 Z" className="fill-cmd-ivory" />
-              <circle cx="18" cy="19.2" r="2.1" className="fill-cmd-steel" />
-            </svg>
-          </div>
+          <img
+            src="/pandu-logo.png"
+            alt="Logo PANDU"
+            className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-full object-cover border border-cmd-steel bg-cmd-ivory"
+          />
 
           <div className="min-w-0">
             <h1 className="text-[16px] font-bold tracking-[0.06em] uppercase text-ink-primary truncate leading-tight">
@@ -890,17 +883,6 @@ export function App() {
         aria-label="Navigasi taktis mobile PANDU"
         className="lg:hidden pointer-events-none fixed inset-x-3 bottom-3 z-30 flex flex-col gap-2"
       >
-        {isSar && activeView === 'peta' && (
-          <button
-            type="button"
-            onClick={() => { setMobileSheet('none'); setIsCreateReportOpen(true); }}
-            className="pointer-events-auto tactical-focus cursor-pointer w-full min-h-[48px] px-4 rounded-full bg-cmd-navy hover:opacity-90 text-cmd-ivory font-bold text-[14px] uppercase tracking-wider flex items-center justify-center gap-2 transition-all duration-200 ease-out active:scale-95"
-          >
-            <AlertOctagon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Buat Laporan Lapangan</span>
-          </button>
-        )}
-
         <div className="pointer-events-auto relative grid grid-cols-4 items-center rounded-2xl border border-cmd-steel bg-cmd-ivory/95 p-1.5 backdrop-blur-sm">
           <span
             aria-hidden="true"
