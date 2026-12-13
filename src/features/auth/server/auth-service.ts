@@ -195,6 +195,7 @@ export async function registerUser(
   const now = options?.now ?? new Date();
   const store = options?.store ?? dexieAuthStore;
   const expectedInviteCode = options?.expectedInviteCode ?? getClientEnv().sarInviteCode;
+  const expectedAdminCode = getClientEnv().adminInviteCode;
 
   if (!options?.store) {
     const serverRes = await tryServerAuth<AuthUser>('/api/auth/register', {
@@ -233,10 +234,13 @@ export async function registerUser(
   const trimmedInvite = input.sarInviteCode?.trim() ?? '';
   let role: UserRole = 'PUBLIC';
   if (trimmedInvite.length > 0) {
-    if (trimmedInvite !== expectedInviteCode) {
-      throw new AppHttpError(422, 'UNPROCESSABLE_ENTITY', 'Kode undangan SAR tidak valid.');
+    if (trimmedInvite === expectedAdminCode) {
+      role = 'ADMIN';
+    } else if (trimmedInvite === expectedInviteCode) {
+      role = 'SAR';
+    } else {
+      throw new AppHttpError(422, 'UNPROCESSABLE_ENTITY', 'Kode undangan tidak valid.');
     }
-    role = 'SAR';
   }
 
   const passwordHash = await hashPassword(input.password);

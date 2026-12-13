@@ -4,9 +4,11 @@
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 DO $$ BEGIN
-  CREATE TYPE user_role AS ENUM ('PUBLIC', 'SAR');
+  CREATE TYPE user_role AS ENUM ('PUBLIC', 'SAR', 'ADMIN');
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
+
+ALTER TYPE user_role ADD VALUE IF NOT EXISTS 'ADMIN';
 
 DO $$ BEGIN
   CREATE TYPE zone_level AS ENUM ('AMAN', 'RAWAN', 'BAHAYA');
@@ -112,4 +114,13 @@ CREATE TABLE IF NOT EXISTS rate_limit_buckets (
   key        text PRIMARY KEY,
   count      integer NOT NULL,
   expires_at timestamptz NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_locations (
+  user_id        uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  lat            double precision NOT NULL CHECK (lat BETWEEN -90 AND 90),
+  lng            double precision NOT NULL CHECK (lng BETWEEN -180 AND 180),
+  in_danger_zone boolean NOT NULL DEFAULT false,
+  volcano_name   text,
+  updated_at     timestamptz NOT NULL DEFAULT now()
 );

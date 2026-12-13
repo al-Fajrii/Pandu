@@ -7,6 +7,10 @@ import { getMerapiOsmRoadGeoJson } from '../data/merapiOsmRoadGraph';
 import { buildVolcanoKrbGeoJson, getKrbVolcano, KRB_SOURCE } from '../data/krbZones';
 import { MAP_TOKENS, ZONE_PAINT_SPECS } from '../features/hazard-map/tokens.ts';
 import { loadSimulatedMagmaBulletins } from '../services/magmaService';
+import {
+  buildRadarRingsForCenter,
+  type VolcanoCatalogItem,
+} from '../services/volcanoAtlas';
 import type {
   EvacuationRouteResult,
   HazardZoneRecord,
@@ -16,6 +20,17 @@ import type {
   VolcanoSummary,
 } from '../types/tactical';
 
+export interface TrackedUserEntry {
+  userId: string;
+  name: string;
+  role: 'PUBLIC' | 'SAR' | 'ADMIN';
+  lat: number;
+  lng: number;
+  inDangerZone: boolean;
+  volcanoName?: string | null;
+  updatedAt: string;
+}
+
 interface TacticalMapProps {
   hazardZones: HazardZoneRecord[];
   roadReports: RoadReport[];
@@ -23,6 +38,10 @@ interface TacticalMapProps {
   activeRoute: EvacuationRouteResult | null;
   volcanoes: VolcanoSummary[];
   volcanoesAreSimulated: boolean;
+  selectedVolcanoCode?: string;
+  selectedVolcano?: VolcanoCatalogItem;
+  trackedUsers?: TrackedUserEntry[];
+  userLocation?: [number, number] | null;
   layers: LayerVisibility;
   flyToTarget: { coordinates: [number, number]; zoom?: number; nonce: number } | null;
   selectedReportId: string | null;
@@ -456,6 +475,10 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   activeRoute,
   volcanoes,
   volcanoesAreSimulated,
+  selectedVolcanoCode,
+  selectedVolcano,
+  trackedUsers,
+  userLocation,
   layers,
   flyToTarget,
   selectedReportId,
@@ -475,9 +498,24 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
   const zoneLabelMarkersRef = useRef<maplibregl.Marker[]>([]);
   const routeBadgeMarkerRef = useRef<maplibregl.Marker | null>(null);
   const volcanoMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const trackedUserMarkersRef = useRef<maplibregl.Marker[]>([]);
 
   const osmRoadGeoJson = useMemo(() => getMerapiOsmRoadGeoJson(), []);
-  const radarRingsGeoJson = useMemo(() => buildVolcanoKrbGeoJson(volcanoes), [volcanoes]);
+  const radarRingsGeoJson = useMemo(() => {
+    const activeVolcanoSummary = selectedVolcanoCode
+      ? volcanoes.filter((v) => v.code === selectedVolcanoCode)
+      : volcanoes;
+    const baseKrb = buildVolcanoKrbGeoJson(activeVolcanoSummary);
+    if (!selectedVolcano) return baseKrb;
+    const dynamicRings = buildRadarRingsForCenter(
+      selectedVolcano.coordinates,
+      selectedVolcano.krbRadiusKm
+    );
+    return {
+      type: 'FeatureCollection' as const,
+      features: [...baseKrb.features, ...dynamicRings.features],
+    };
+  }, [volcanoes, selectedVolcanoCode, selectedVolcano]);
   const krbCoverage = useMemo(() => {
     const withKrb = volcanoes.filter((volcano) => Boolean(getKrbVolcano(volcano.code))).length;
     return { withKrb, total: volcanoes.length };
@@ -685,6 +723,7 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
       zoneLabelMarkersRef.current.forEach((m) => m.remove());
       reportMarkersRef.current.forEach((m) => m.remove());
       pointMarkersRef.current.forEach((m) => m.remove());
+      trackedUserMarkersRef.current.forEach((m) => m.remove());
       map.remove();
       mapRef.current = null;
       styleReadyRef.current = false;
@@ -782,6 +821,60 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
       };
     }
   }, [syncGeoJsonData]);
+
+  // Marker pengguna terlacak (khusus Admin) & lokasi GPS pengguna aktif
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    trackedUserMarkersRef.current.forEach((m) => m.remove());
+    trackedUserMarkersRef.current = [];
+
+    if (userLocation) {
+      const selfEl = document.createElement('div');
+      selfEl.className = 'h-5 w-5 rounded-full bg-cmd-navy border-2 border-cmd-ivory';
+      const selfPopup = new maplibregl.Popup({ offset: 14 }).setDOMContent(
+        createPopupDom('Lokasi Anda Saat Ini', [
+          `Koordinat ${userLocation[1].toFixed(5)}, ${userLocation[0].toFixed(5)}`,
+        ])
+      );
+      trackedUserMarkersRef.current.push(
+        new maplibregl.Marker({ element: selfEl, anchor: 'center' })
+          .setLngLat(userLocation)
+          .setPopup(selfPopup)
+          .addTo(map)
+      );
+    }
+
+    if (trackedUsers && trackedUsers.length > 0) {
+      for (const u of trackedUsers) {
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'h-7 px-2 rounded-full border-2 text-[12px] font-bold cursor-pointer whitespace-nowrap ' +
+          (u.inDangerZone
+            ? 'bg-hazard-red border-cmd-ivory text-cmd-ivory'
+            : u.role === 'SAR'
+              ? 'bg-safe-emerald border-cmd-ivory text-ink-primary'
+              : 'bg-cmd-navy border-cmd-ivory text-cmd-ivory');
+        el.textContent = u.inDangerZone ? `${u.name} (BAHAYA)` : `${u.name} (${u.role})`;
+
+        const popup = new maplibregl.Popup({ offset: 14 }).setDOMContent(
+          createPopupDom(`${u.name} (${u.role})`, [
+            u.inDangerZone ? 'Status berada di zona bahaya' : 'Status di luar zona bahaya',
+            u.volcanoName ? `Sekitar ${u.volcanoName}` : 'Lokasi aktif',
+            `Koordinat ${u.lat.toFixed(5)}, ${u.lng.toFixed(5)}`,
+          ])
+        );
+
+        trackedUserMarkersRef.current.push(
+          new maplibregl.Marker({ element: el, anchor: 'center' })
+            .setLngLat([u.lng, u.lat])
+            .setPopup(popup)
+            .addTo(map)
+        );
+      }
+    }
+  }, [trackedUsers, userLocation]);
 
   // Label zona disembunyikan saat zoom jauh dan memakai root tetap agar anchor tidak bergeser
   useEffect(() => {
@@ -1301,9 +1394,8 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
         </div>
       </div>
 
-      {/* Legenda selalu terlihat di Desktop (md+): kartu kanan bawah */}
       <aside
-        aria-label="Legenda peta dan batasan resmi"
+        aria-label="Legenda peta"
         className={`pointer-events-auto hidden md:block absolute bottom-4 z-10 max-w-[330px] transition-all duration-200 ease-out ${
           rightSidebarOpen ? 'lg:right-[336px] right-3' : 'right-3'
         }`}
@@ -1318,15 +1410,15 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
           <div className="grid grid-cols-2 gap-x-3 gap-y-1">
             <div className="flex items-center gap-1.5">
               <span className="h-3.5 w-4 rounded-[4px] bg-hazard-red/55 border-[3px] border-hazard-red shrink-0" />
-              <span className="font-bold">BAHAYA (KRB III)</span>
+              <span className="font-bold">BAHAYA</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="h-3.5 w-4 rounded-[4px] bg-hazard-yellow/40 border-2 border-dashed border-hazard-yellow shrink-0" />
-              <span className="font-bold">WASPADA (KRB II)</span>
+              <span className="font-bold">RAWAN</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="h-3.5 w-4 rounded-[4px] bg-safe-emerald/25 border-2 border-dotted border-safe-emerald shrink-0" />
-              <span className="font-bold">AMAN (KRB I)</span>
+              <span className="font-bold">AMAN</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="h-1.5 w-4 rounded-[4px] bg-safe-emerald shrink-0" />
@@ -1336,13 +1428,6 @@ export const TacticalMap: React.FC<TacticalMapProps> = ({
               <TriangleAlert className="h-4 w-4 text-ink-primary shrink-0" aria-hidden="true" />
               <span className="font-bold">Terblokir (klik pin untuk detail)</span>
             </div>
-          </div>
-          <div className="pt-1 border-t border-cmd-steel text-[14px] text-ink-muted">
-            AMAN = KRB I (risiko terendah), bukan area bebas bahaya. Area tanpa zona bukan Zona
-            Aman.
-          </div>
-          <div className="text-[14px] text-ink-muted">
-            Pandu bukan kanal peringatan resmi. Ikuti arahan BPBD, PVMBG, dan petugas setempat.
           </div>
         </div>
       </aside>

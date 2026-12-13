@@ -1,6 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
+    { "source": "/api/locations", "destination": "/api/me?scope=locations" },
     { "source": "/((?!api/).*)", "destination": "/index.html" }
   ],
   "headers": [
