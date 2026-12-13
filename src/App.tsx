@@ -39,7 +39,6 @@ import type {
   VolcanoSummary,
 } from './types/tactical';
 import { useFieldReports, ReportsPanel, CreateReportModal } from './features/field-reports';
-import { EvacuationPage } from './features/evacuation';
 import {
   ALL_INDONESIA_VOLCANOES,
   buildPoskosForVolcano,
@@ -120,7 +119,6 @@ export function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Desktop panel state & Mobile bottom-sheet state (agar peta mobile bebas halangan saat awal)
-  const [activeView, setActiveView] = useState<'peta' | 'evakuasi'>('peta');
   const [showDesktopRightPanel, setShowDesktopRightPanel] = useState<boolean>(true);
   const [mobileSheet, setMobileSheet] = useState<'none' | 'controls' | 'reports'>('none');
 
@@ -686,13 +684,11 @@ export function App() {
   }, [activeRoute, mapCenter]);
 
   const activeMobileDockIndex =
-    activeView === 'evakuasi'
+    mobileSheet === 'controls'
       ? 1
-      : mobileSheet === 'controls'
+      : mobileSheet === 'reports'
         ? 2
-        : mobileSheet === 'reports'
-          ? 3
-          : 0;
+        : 0;
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#F0EFE0] text-[#162238] select-none">
@@ -788,47 +784,6 @@ export function App() {
             {dateTimeWib}
           </div>
 
-          {/* Navigasi Peta / Evakuasi Desktop dengan sliding liquid indicator */}
-          <div
-            role="tablist"
-            aria-label="Tampilan utama Pandu"
-            className="relative hidden lg:grid grid-cols-2 items-center rounded-xl border border-cmd-steel bg-cmd-well p-1"
-          >
-            <span
-              aria-hidden="true"
-              style={{
-                transform: `translateX(${activeView === 'evakuasi' ? '100%' : '0%'})`,
-              }}
-              className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-lg bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-            />
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeView === 'peta'}
-              onClick={() => setActiveView('peta')}
-              className={`relative z-10 tactical-focus cursor-pointer min-h-[36px] px-4 rounded-lg text-[14px] font-bold transition-colors duration-200 active:scale-95 ${
-                activeView === 'peta'
-                  ? 'text-cmd-ivory'
-                  : 'text-ink-primary hover:text-cmd-navy'
-              }`}
-            >
-              Peta
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeView === 'evakuasi'}
-              onClick={() => setActiveView('evakuasi')}
-              className={`relative z-10 tactical-focus cursor-pointer min-h-[36px] px-4 rounded-lg text-[14px] font-bold transition-colors duration-200 active:scale-95 ${
-                activeView === 'evakuasi'
-                  ? 'text-cmd-ivory'
-                  : 'text-ink-primary hover:text-cmd-navy'
-              }`}
-            >
-              Evakuasi
-            </button>
-          </div>
-
           {/* Auth Button - Mervin */}
           <button
             type="button"
@@ -859,19 +814,7 @@ export function App() {
         </div>
       </header>
 
-      {/* MAIN TACTICAL MAP WORKSPACE OR EVACUATION VIEW */}
-      {activeView === 'evakuasi' ? (
-        <main className="relative flex-1 min-h-0 w-full overflow-hidden">
-          <EvacuationPage
-            isOffline={isOffline}
-            externalFieldReports={fieldReports}
-            volcanoes={effectiveVolcanoList}
-            selectedVolcanoCode={selectedVolcanoCode}
-            onSelectVolcanoCode={(code) => void handleSelectVolcanoCode(code)}
-            onOpenAuth={() => setIsAuthModalOpen(true)}
-          />
-        </main>
-      ) : (
+      {/* MAIN TACTICAL MAP WORKSPACE */}
       <main className="relative flex-1 min-h-0 w-full overflow-hidden">
         {/* FULL-BLEED MAP CANVAS */}
         <div className="absolute inset-0 z-0">
@@ -1091,28 +1034,24 @@ export function App() {
           </button>
         )}
       </main>
-      )}
 
-      {/* UNIFIED MOBILE FLOATING LIQUID DOCK (< lg, selalu tampil 4 ikon di Peta & Evakuasi) */}
+      {/* UNIFIED MOBILE FLOATING LIQUID DOCK (< lg, 3 ikon: Peta, Kontrol Peta, Laporan) */}
       <nav
         aria-label="Navigasi taktis mobile PANDU"
         className="lg:hidden pointer-events-none fixed inset-x-3 bottom-3 z-30 flex flex-col gap-2"
       >
-        <div className="pointer-events-auto relative grid grid-cols-4 items-center rounded-2xl border border-cmd-steel bg-cmd-ivory/95 p-1.5 backdrop-blur-sm">
+        <div className="pointer-events-auto relative grid grid-cols-3 items-center rounded-2xl border border-cmd-steel bg-cmd-ivory/95 p-1.5 backdrop-blur-sm">
           <span
             aria-hidden="true"
             style={{
               transform: `translateX(${activeMobileDockIndex * 100}%)`,
             }}
-            className="pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 w-[calc(25%-3px)] rounded-xl bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            className="pointer-events-none absolute top-1.5 bottom-1.5 left-1.5 w-[calc(33.333%-4px)] rounded-xl bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
           />
 
           <button
             type="button"
-            onClick={() => {
-              setActiveView('peta');
-              setMobileSheet('none');
-            }}
+            onClick={() => setMobileSheet('none')}
             aria-label="Peta"
             title="Peta"
             aria-pressed={activeMobileDockIndex === 0}
@@ -1127,37 +1066,12 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => {
-              setMobileSheet('none');
-              setActiveView('evakuasi');
-            }}
-            aria-label="Evakuasi"
-            title="Evakuasi"
-            aria-pressed={activeMobileDockIndex === 1}
-            className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
-              activeMobileDockIndex === 1
-                ? 'text-cmd-ivory scale-105'
-                : 'text-ink-primary hover:text-cmd-navy'
-            }`}
-          >
-            <Navigation className="h-5 w-5" aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (activeView !== 'peta') {
-                setActiveView('peta');
-                setMobileSheet('controls');
-              } else {
-                setMobileSheet((prev) => (prev === 'controls' ? 'none' : 'controls'));
-              }
-            }}
+            onClick={() => setMobileSheet((prev) => (prev === 'controls' ? 'none' : 'controls'))}
             aria-label="Kontrol Peta"
             title="Kontrol Peta"
-            aria-expanded={activeMobileDockIndex === 2}
+            aria-expanded={activeMobileDockIndex === 1}
             className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
-              activeMobileDockIndex === 2
+              activeMobileDockIndex === 1
                 ? 'text-cmd-ivory scale-105'
                 : 'text-ink-primary hover:text-cmd-navy'
             }`}
@@ -1167,19 +1081,12 @@ export function App() {
 
           <button
             type="button"
-            onClick={() => {
-              if (activeView !== 'peta') {
-                setActiveView('peta');
-                setMobileSheet('reports');
-              } else {
-                setMobileSheet((prev) => (prev === 'reports' ? 'none' : 'reports'));
-              }
-            }}
+            onClick={() => setMobileSheet((prev) => (prev === 'reports' ? 'none' : 'reports'))}
             aria-label="Laporan Lapangan"
             title="Laporan Lapangan"
-            aria-expanded={activeMobileDockIndex === 3}
+            aria-expanded={activeMobileDockIndex === 2}
             className={`relative z-10 tactical-focus cursor-pointer min-h-[48px] rounded-xl flex items-center justify-center transition-all duration-200 active:scale-95 ${
-              activeMobileDockIndex === 3
+              activeMobileDockIndex === 2
                 ? 'text-cmd-ivory scale-105'
                 : 'text-ink-primary hover:text-cmd-navy'
             }`}
@@ -1187,7 +1094,7 @@ export function App() {
             <Radio className="h-5 w-5" aria-hidden="true" />
             <span
               className={`absolute top-1.5 right-2 min-w-[18px] h-[18px] px-1 rounded-full text-[11px] font-mono font-bold leading-[18px] text-center tabular-telemetry transition-colors duration-200 ${
-                activeMobileDockIndex === 3
+                activeMobileDockIndex === 2
                   ? 'bg-cmd-ivory text-cmd-navy'
                   : 'bg-cmd-navy text-cmd-ivory'
               }`}
