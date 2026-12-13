@@ -35,7 +35,6 @@ function createMemoryReportsStore(): FieldReportsStore {
         note: payload.note,
         createdAt: now.toISOString(),
         validUntil: new Date(now.getTime() + payload.validHours * 3_600_000).toISOString(),
-        resolvedAt: null,
       };
       rows.set(id, report);
       return report;
@@ -73,7 +72,6 @@ test('I-RPT-01: laporan BLOCKED yang kedaluwarsa atau selesai tidak menyaring ru
       note: 'Longsor aktif',
       createdAt: '2026-12-13T08:00:00Z',
       validUntil: '2026-12-13T11:00:00Z',
-      resolvedAt: null,
     },
     {
       id: 'expired-blocked',
@@ -84,7 +82,6 @@ test('I-RPT-01: laporan BLOCKED yang kedaluwarsa atau selesai tidak menyaring ru
       note: 'Longsor kedaluwarsa',
       createdAt: '2026-12-13T05:00:00Z',
       validUntil: '2026-12-13T08:59:59Z',
-      resolvedAt: null,
     },
     {
       id: 'resolved-blocked',

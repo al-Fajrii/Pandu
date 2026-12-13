@@ -109,7 +109,6 @@ export async function createFieldReport(
       note: payload.note,
       createdAt: now.toISOString(),
       validUntil: new Date(now.getTime() + payload.validHours * 3_600_000).toISOString(),
-      resolvedAt: null,
     };
     writeLocalReports([localReport, ...readLocalReports()]);
     return localReport;

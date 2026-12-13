@@ -89,7 +89,7 @@ function mapRow(row: FieldReportRow): FieldReport {
     note: row.note,
     createdAt: toIso(row.created_at),
     validUntil: toIso(row.valid_until),
-    resolvedAt: row.resolved_at ? toIso(row.resolved_at) : null,
+    resolvedAt: row.resolved_at ? toIso(row.resolved_at) : undefined,
   };
 }
 
