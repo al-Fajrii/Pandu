@@ -1,8 +1,7 @@
-import { ok, fail, AppHttpError } from '../../src/shared/lib/http.ts';
+import { ok, AppHttpError } from '../../src/shared/lib/http.ts';
 import {
   assertSameOrigin,
   handleApiError,
-  jsonResponse,
   parseJsonBody,
   readClientIpKey,
 } from '../routes/_http.ts';
@@ -19,11 +18,7 @@ function jsonWithCookie(body: unknown, status: number, cookie: string): Response
   });
 }
 
-export default async function handler(request: Request): Promise<Response> {
-  if (request.method !== 'POST') {
-    return jsonResponse(fail('BAD_REQUEST', 'Metode tidak diizinkan.'), 405);
-  }
-
+export async function POST(request: Request): Promise<Response> {
   try {
     assertSameOrigin(request);
     const ip = readClientIpKey(request);
