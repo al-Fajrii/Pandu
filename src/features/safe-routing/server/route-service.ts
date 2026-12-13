@@ -132,7 +132,7 @@ function generateRouteId(): string {
 async function resolveDefaultSarActor(): Promise<RouteActor> {
   const authServer = await import('../../auth/server');
   const user = await authServer.requireRole('SAR');
-  return { id: user.id, role: user.role };
+  return { id: user.id, role: user.role === 'ADMIN' ? 'SAR' : user.role };
 }
 
 /**

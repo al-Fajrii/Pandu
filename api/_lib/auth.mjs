@@ -23,6 +23,10 @@ function getSarInviteCode() {
   return process.env.SAR_INVITE_CODE?.trim() || undefined;
 }
 
+function getAdminInviteCode() {
+  return process.env.ADMIN_INVITE_CODE?.trim() || undefined;
+}
+
 export function hashServerPassword(password) {
   const salt = randomBytes(16).toString('hex');
   const derived = scryptSync(password, salt, 64).toString('hex');
@@ -219,14 +223,92 @@ export async function requireUser(request, options) {
 
 export async function requireRole(request, requiredRole, options) {
   const user = await requireUser(request, options);
-  if (user.role !== requiredRole) {
+  const allowed = Array.isArray(requiredRole) ? requiredRole : [requiredRole];
+  if (!allowed.includes(user.role)) {
     throw new ServerHttpError(
       403,
       'FORBIDDEN',
-      'Aksi ini hanya dapat dilakukan oleh petugas SAR terverifikasi.'
+      'Akses ditolak untuk peran akun ini.'
     );
   }
   return user;
+}
+
+const memoryLocations = new Map();
+
+export async function upsertUserLocation(user, input) {
+  const lat = Number(input.lat);
+  const lng = Number(input.lng);
+  if (!Number.isFinite(lat) || lat < -90 || lat > 90 || !Number.isFinite(lng) || lng < -180 || lng > 180) {
+    throw new ServerHttpError(400, 'BAD_REQUEST', 'Koordinat lokasi tidak valid.');
+  }
+  const inDangerZone = Boolean(input.inDangerZone);
+  const volcanoName = typeof input.volcanoName === 'string' ? input.volcanoName.slice(0, 80) : null;
+  const updatedAt = new Date().toISOString();
+
+  if (!isDatabaseConfigured()) {
+    const entry = {
+      userId: user.id,
+      name: user.name,
+      role: user.role,
+      lat,
+      lng,
+      inDangerZone,
+      volcanoName,
+      updatedAt,
+    };
+    memoryLocations.set(user.id, entry);
+    return entry;
+  }
+
+  await dbQuery(
+    `INSERT INTO user_locations (user_id, lat, lng, in_danger_zone, volcano_name, updated_at)
+     VALUES ($1, $2, $3, $4, $5, now())
+     ON CONFLICT (user_id) DO UPDATE
+     SET lat = EXCLUDED.lat,
+         lng = EXCLUDED.lng,
+         in_danger_zone = EXCLUDED.in_danger_zone,
+         volcano_name = EXCLUDED.volcano_name,
+         updated_at = now()`,
+    [user.id, lat, lng, inDangerZone, volcanoName]
+  );
+
+  return {
+    userId: user.id,
+    name: user.name,
+    role: user.role,
+    lat,
+    lng,
+    inDangerZone,
+    volcanoName,
+    updatedAt,
+  };
+}
+
+export async function listUserLocations() {
+  if (!isDatabaseConfigured()) {
+    return Array.from(memoryLocations.values());
+  }
+
+  const res = await dbQuery(
+    `SELECT ul.user_id, u.name, u.role, ul.lat, ul.lng, ul.in_danger_zone, ul.volcano_name, ul.updated_at
+     FROM user_locations ul
+     JOIN users u ON u.id = ul.user_id
+     ORDER BY ul.in_danger_zone DESC, ul.updated_at DESC
+     LIMIT 100`
+  );
+
+  return res.rows.map((row) => ({
+    userId: row.user_id,
+    name: row.name,
+    role: row.role,
+    lat: Number(row.lat),
+    lng: Number(row.lng),
+    inDangerZone: Boolean(row.in_danger_zone),
+    volcanoName: row.volcano_name ?? null,
+    updatedAt:
+      row.updated_at instanceof Date ? row.updated_at.toISOString() : String(row.updated_at),
+  }));
 }
 
 export async function registerUserInDb(input) {
@@ -247,11 +329,15 @@ export async function registerUserInDb(input) {
   const invite = input.sarInviteCode?.trim() ?? '';
   let role = 'PUBLIC';
   if (invite.length > 0) {
-    const expectedInvite = getSarInviteCode();
-    if (!expectedInvite || invite !== expectedInvite) {
-      throw new ServerHttpError(422, 'UNPROCESSABLE_ENTITY', 'Kode undangan SAR tidak valid.');
+    const expectedAdmin = getAdminInviteCode();
+    const expectedSar = getSarInviteCode();
+    if (expectedAdmin && invite === expectedAdmin) {
+      role = 'ADMIN';
+    } else if (expectedSar && invite === expectedSar) {
+      role = 'SAR';
+    } else {
+      throw new ServerHttpError(422, 'UNPROCESSABLE_ENTITY', 'Kode undangan tidak valid.');
     }
-    role = 'SAR';
   }
 
   const existing = await dbQuery(

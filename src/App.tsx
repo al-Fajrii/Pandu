@@ -10,7 +10,8 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { LeftControlPanel } from './components/LeftControlPanel';
+import * as turf from '@turf/turf';
+import { LeftControlPanel, type TrackedUserItem } from './components/LeftControlPanel';
 import { OneTapReportModal } from './components/OneTapReportModal';
 import { TacticalMap } from './components/TacticalMap';
 import { Modal } from './components/ui';
@@ -18,7 +19,6 @@ import { AuthPanel, useAuth } from './features/auth';
 import { getPendingSyncItems } from './db/offlineDb';
 import {
   DEFAULT_VOLCANO_STATUS,
-  fetchHazardZones,
   fetchRoadReports,
   fetchVolcanoStatus,
   fetchVolcanoSummaryList,
@@ -39,11 +39,14 @@ import type {
   VolcanoSummary,
 } from './types/tactical';
 import { useFieldReports, ReportsPanel, CreateReportModal } from './features/field-reports';
-import { getKrbZonesForVolcano } from './features/safe-routing';
 import {
-  fetchLaharCorridorsForVolcano,
-  toLaharHazardZoneRecords,
-} from './services/laharCorridorService';
+  ALL_INDONESIA_VOLCANOES,
+  buildPoskosForVolcano,
+  buildRouteToSafePosko,
+  buildZonesForVolcano,
+  getVolcanoByCode,
+  toVolcanoStatus,
+} from './services/volcanoAtlas';
 
 function formatDateTimeWib(date: Date): string {
   const datePart = date.toLocaleDateString('id-ID', {
@@ -70,16 +73,23 @@ export function App() {
   const [dateTimeWib, setDateTimeWib] = useState<string>(() => formatDateTimeWib(new Date()));
 
   // Data domain utama
+  const [selectedVolcanoCode, setSelectedVolcanoCode] = useState<string>('MER');
   const [volcanoStatus, setVolcanoStatus] = useState<VolcanoStatus>(DEFAULT_VOLCANO_STATUS);
   const [volcanoList, setVolcanoList] = useState<VolcanoSummary[]>([]);
   const [volcanoListSimulated, setVolcanoListSimulated] = useState<boolean>(true);
-  const [hazardZones, setHazardZones] = useState<HazardZoneRecord[]>([]);
+  const [hazardZones, setHazardZones] = useState<HazardZoneRecord[]>(() =>
+    buildZonesForVolcano(getVolcanoByCode('MER'))
+  );
   const [roadReports, setRoadReports] = useState<RoadReport[]>([]);
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [trackedUsers, setTrackedUsers] = useState<TrackedUserItem[]>([]);
 
   // Dynamic Safe-Routing state
   const [gpsOriginPoint, setGpsOriginPoint] = useState<TacticalPoint | null>(null);
-  const [selectedOriginId, setSelectedOriginId] = useState<string>('origin-klakah');
-  const [selectedDestinationId, setSelectedDestinationId] = useState<string>('shelter-tea-boyolali');
+  const [selectedOriginId, setSelectedOriginId] = useState<string>('origin-gps-current');
+  const [selectedDestinationId, setSelectedDestinationId] = useState<string>(
+    () => buildPoskosForVolcano(getVolcanoByCode('MER'))[0]?.id ?? 'posko-MER-1'
+  );
   const [vehicleProfile, setVehicleProfile] = useState<SarVehicleProfile>('tactical_4x4');
   const [activeRoute, setActiveRoute] = useState<EvacuationRouteResult | null>(null);
   const [isCalculatingRoute, setIsCalculatingRoute] = useState<boolean>(false);
@@ -114,9 +124,12 @@ export function App() {
 
   // Field Reports - Fajri (polling 15 detik, mock fallback, blockingReports untuk Irsyad)
   const { reports: fieldReports, loading: frLoading, error: frError, lastUpdated: frLastUpdated, isMock: frIsMock, refresh: frRefresh } = useFieldReports();
-  // Auth - Mervin: role SAR dari sesi aktif
+  // Auth - Mervin: role PUBLIC, SAR, ADMIN dari sesi aktif
   const { user } = useAuth();
-  const isSar = user?.role === 'SAR';
+  const isLoggedIn = Boolean(user);
+  const userRole = user?.role ?? null;
+  const isSar = userRole === 'SAR' || userRole === 'ADMIN';
+  const isAdmin = userRole === 'ADMIN';
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isCreateReportOpen, setIsCreateReportOpen] = useState(false);
   const [pickedLocation] = useState<{ lat: number; lng: number } | null>(null);
@@ -152,46 +165,117 @@ export function App() {
     };
   }, []);
 
+  const selectedVolcano = useMemo(
+    () => getVolcanoByCode(selectedVolcanoCode),
+    [selectedVolcanoCode]
+  );
+
+  const effectiveVolcanoList = useMemo<VolcanoSummary[]>(() => {
+    if (volcanoList.length > 0) return volcanoList;
+    return ALL_INDONESIA_VOLCANOES.map((v) => ({
+      code: v.code,
+      name: v.name,
+      province: v.province,
+      alertLevel: v.alertLevel,
+      statusCode: (v.statusNumber >= 4 ? 4 : v.statusNumber === 3 ? 3 : v.statusNumber === 2 ? 2 : 1) as 1 | 2 | 3 | 4,
+      elevationM: v.elevationM,
+      coordinates: v.coordinates,
+      updatedAt: new Date().toISOString(),
+    }));
+  }, [volcanoList]);
+
   // Deteksi posisi GPS perangkat opsional
   useEffect(() => {
     if (!('geolocation' in navigator)) return;
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        const lng = Number(pos.coords.longitude.toFixed(5));
+        const lat = Number(pos.coords.latitude.toFixed(5));
+        setUserLocation({ lat, lng });
         setGpsOriginPoint({
           id: 'origin-gps-current',
-          name: 'GPS Saat Ini (Lokasi Perangkat)',
-          shortName: 'GPS Saat Ini',
+          name: 'Lokasi Saat Ini (GPS)',
+          shortName: 'Lokasi Saat Ini',
           category: 'origin',
-          coordinates: [
-            Number(pos.coords.longitude.toFixed(5)),
-            Number(pos.coords.latitude.toFixed(5)),
-          ],
+          coordinates: [lng, lat],
           sector: 'Sensor GPS Perangkat',
-          description: 'Koordinat real-time perangkat petugas SAR.',
+          description: 'Koordinat lokasi perangkat pengguna.',
         });
       },
       () => {
-        // Biarkan opsi default Merapi
+        // Biarkan koordinat sekitar gunung aktif jika GPS ditolak
       },
       { enableHighAccuracy: false, timeout: 5000 }
     );
   }, []);
 
-  const originOptions = useMemo(() => {
-    const baseOrigins = TACTICAL_POINTS.filter(
-      (p) => p.category === 'origin' || p.category === 'sar_unit'
+  const handleUseCurrentLocation = useCallback(() => {
+    if (!('geolocation' in navigator)) {
+      showToast('Browser tidak mendukung geolokasi.');
+      return;
+    }
+    showToast('Mengambil lokasi GPS saat ini...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lng = Number(pos.coords.longitude.toFixed(5));
+        const lat = Number(pos.coords.latitude.toFixed(5));
+        setUserLocation({ lat, lng });
+        setGpsOriginPoint({
+          id: 'origin-gps-current',
+          name: 'Lokasi Saat Ini (GPS)',
+          shortName: 'Lokasi Saat Ini',
+          category: 'origin',
+          coordinates: [lng, lat],
+          sector: 'Sensor GPS Perangkat',
+          description: 'Koordinat lokasi perangkat pengguna.',
+        });
+        setSelectedOriginId('origin-gps-current');
+        setMobileSheet('none');
+        setFlyToTarget({
+          coordinates: [lng, lat],
+          zoom: 13.5,
+          nonce: Date.now(),
+        });
+        showToast('Lokasi saat ini aktif sebagai titik asal.');
+      },
+      () => {
+        showToast('Izin lokasi ditolak atau sinyal GPS lemah.');
+      },
+      { enableHighAccuracy: true, timeout: 6000 }
     );
-    return gpsOriginPoint ? [gpsOriginPoint, ...baseOrigins] : baseOrigins;
-  }, [gpsOriginPoint]);
+  }, [showToast]);
 
-  const destinationOptions = useMemo(
-    () => TACTICAL_POINTS.filter((p) => p.category === 'shelter' || p.category === 'command_post'),
-    []
+  const volcanoPoskos = useMemo(
+    () => buildPoskosForVolcano(selectedVolcano),
+    [selectedVolcano]
   );
 
+  const originOptions = useMemo(() => {
+    const fallbackOrigin: TacticalPoint = {
+      id: `origin-flank-${selectedVolcano.code}`,
+      name: `Lereng ${selectedVolcano.name}`,
+      shortName: `Lereng ${selectedVolcano.name}`,
+      category: 'origin',
+      coordinates: [
+        Number((selectedVolcano.coordinates[0] - 0.028).toFixed(5)),
+        Number((selectedVolcano.coordinates[1] - 0.022).toFixed(5)),
+      ],
+      sector: selectedVolcano.province,
+      description: `Titik pantau lereng ${selectedVolcano.name}.`,
+    };
+    const sarPoints = TACTICAL_POINTS.filter((p) =>
+      selectedVolcano.code === 'MER' ? p.category === 'sar_unit' : false
+    );
+    return gpsOriginPoint
+      ? [gpsOriginPoint, fallbackOrigin, ...sarPoints]
+      : [fallbackOrigin, ...sarPoints];
+  }, [gpsOriginPoint, selectedVolcano]);
+
+  const destinationOptions = useMemo(() => volcanoPoskos, [volcanoPoskos]);
+
   const allTacticalPoints = useMemo(
-    () => (gpsOriginPoint ? [gpsOriginPoint, ...TACTICAL_POINTS] : TACTICAL_POINTS),
-    [gpsOriginPoint]
+    () => (gpsOriginPoint ? [gpsOriginPoint, ...volcanoPoskos] : volcanoPoskos),
+    [gpsOriginPoint, volcanoPoskos]
   );
 
   const refreshPendingCount = useCallback(async () => {
@@ -202,16 +286,15 @@ export function App() {
     let active = true;
 
     async function bootstrapData() {
-      const [statusRes, zonesRes, reportsRes, volcanoesRes] = await Promise.all([
-        fetchVolcanoStatus(isOffline),
-        fetchHazardZones(isOffline),
+      const [statusRes, reportsRes, volcanoesRes] = await Promise.all([
+        fetchVolcanoStatus(isOffline, selectedVolcanoCode),
         fetchRoadReports(isOffline),
         fetchVolcanoSummaryList(isOffline),
       ]);
 
       if (!active) return;
       setVolcanoStatus(statusRes.status);
-      setHazardZones(zonesRes.zones);
+      setHazardZones(buildZonesForVolcano(getVolcanoByCode(selectedVolcanoCode)));
       setRoadReports(reportsRes.reports);
       setVolcanoList(volcanoesRes.volcanoes);
       setVolcanoListSimulated(volcanoesRes.isSimulated);
@@ -222,7 +305,63 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [isOffline, refreshPendingCount]);
+  }, [isOffline, refreshPendingCount, selectedVolcanoCode]);
+
+  // Kirim lokasi GPS pengguna yang login ke server (untuk pantauan Admin saat evakuasi)
+  useEffect(() => {
+    if (!isLoggedIn || !userLocation || isOffline) return;
+
+    const pt = turf.point([userLocation.lng, userLocation.lat]);
+    const inDangerZone = hazardZones.some((zone) => {
+      if (zone.type !== 'volcanic_krb3' && zone.type !== 'lahar_corridor') {
+        return false;
+      }
+      try {
+        return turf.booleanPointInPolygon(pt, zone.geometry as any);
+      } catch {
+        return false;
+      }
+    });
+
+    void fetch('/api/locations', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        lat: userLocation.lat,
+        lng: userLocation.lng,
+        inDangerZone,
+        volcanoName: volcanoStatus.name,
+      }),
+    }).catch(() => {});
+  }, [hazardZones, isLoggedIn, isOffline, userLocation, volcanoStatus.name]);
+
+  // Pantauan lokasi pengguna Publik & Tim SAR (khusus ADMIN, polling 15 detik)
+  useEffect(() => {
+    if (!isAdmin || isOffline) {
+      setTrackedUsers([]);
+      return;
+    }
+    let active = true;
+    async function pollLocations() {
+      try {
+        const res = await fetch('/api/locations', { credentials: 'include' });
+        if (!res.ok) return;
+        const json = (await res.json()) as { data?: TrackedUserItem[] };
+        if (active && Array.isArray(json.data)) {
+          setTrackedUsers(json.data);
+        }
+      } catch {
+        // Abaikan error sementara saat polling
+      }
+    }
+    void pollLocations();
+    const timer = window.setInterval(() => void pollLocations(), 15000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [isAdmin, isOffline]);
 
   // Sinkronisasi otomatis antrean IndexedDB saat kembali online
   useEffect(() => {
@@ -263,18 +402,41 @@ export function App() {
 
       setIsCalculatingRoute(true);
       try {
-        const result = await calculateDynamicSafeRoute({
-          origin,
-          destination,
-          hazardZones: zones,
-          roadReports: reports,
-          isOffline,
-          vehicleProfile,
-        });
-        setActiveRoute(result);
+        if (selectedVolcano.code === 'MER') {
+          const result = await calculateDynamicSafeRoute({
+            origin,
+            destination,
+            hazardZones: zones,
+            roadReports: reports,
+            isOffline,
+            vehicleProfile,
+          });
+          setActiveRoute(result);
+        } else {
+          const result = buildRouteToSafePosko({
+            volcano: selectedVolcano,
+            originCoords: origin.coordinates,
+            originName: origin.shortName,
+            destination,
+            vehicleProfile,
+          });
+          setActiveRoute(result);
+        }
       } catch {
         const cached = await loadLastCachedRoute(origin.id, destination.id, vehicleProfile);
-        if (cached) setActiveRoute(cached);
+        if (cached) {
+          setActiveRoute(cached);
+        } else {
+          setActiveRoute(
+            buildRouteToSafePosko({
+              volcano: selectedVolcano,
+              originCoords: origin.coordinates,
+              originName: origin.shortName,
+              destination,
+              vehicleProfile,
+            })
+          );
+        }
       } finally {
         setIsCalculatingRoute(false);
       }
@@ -284,6 +446,7 @@ export function App() {
       destinationOptions,
       selectedOriginId,
       selectedDestinationId,
+      selectedVolcano,
       isOffline,
       vehicleProfile,
     ]
@@ -308,87 +471,49 @@ export function App() {
     });
   }, []);
 
-  const handleSelectVolcano = useCallback(
-    async (volcano: VolcanoSummary) => {
+  const handleSelectVolcanoCode = useCallback(
+    async (code: string) => {
+      const normalized = code.toUpperCase();
+      const catalogItem = getVolcanoByCode(normalized);
+      setSelectedVolcanoCode(normalized);
       setMobileSheet('none');
+      setVolcanoStatus(toVolcanoStatus(catalogItem));
+
+      const nextPoskos = buildPoskosForVolcano(catalogItem);
+      if (nextPoskos[0]) {
+        setSelectedDestinationId(nextPoskos[0].id);
+      }
+
+      const nextZones = buildZonesForVolcano(catalogItem);
+      setHazardZones(nextZones);
+
       setFlyToTarget({
-        coordinates: volcano.coordinates,
-        zoom: 10.8,
+        coordinates: catalogItem.coordinates,
+        zoom: 11.1,
         nonce: Date.now(),
       });
-      showToast(`Memuat status ${volcano.name} dari MAGMA...`);
+
+      showToast(`Memuat ${catalogItem.name} dan zona aman...`);
       try {
-        const result = await fetchVolcanoStatus(isOffline, volcano.code);
+        const result = await fetchVolcanoStatus(isOffline, normalized);
         setVolcanoStatus(result.status);
-
-        if (volcano.code.toUpperCase() === 'MER') {
-          setHazardZones((prev) =>
-            prev.filter(
-              (z) => !z.id.startsWith('krb-dynamic-') && !z.id.startsWith('lahar-osm-')
-            )
-          );
-          showToast(
-            result.fromLiveApi
-              ? `Status ${volcano.name} diperbarui dari MAGMA.`
-              : `Status ${volcano.name}: ${result.status.source}.`
-          );
-          return;
-        }
-
-        const krbZones = getKrbZonesForVolcano(volcano.code);
-        const laharResult = await fetchLaharCorridorsForVolcano({
-          volcano,
-          krbZones,
-          isOffline,
-        });
-        const nowIso = new Date().toISOString();
-        const krbRecords: HazardZoneRecord[] = krbZones
-          .filter((zone) => zone.level === 'BAHAYA')
-          .map((zone, index) => ({
-            id: `krb-dynamic-${volcano.code}-${index}`,
-            name: zone.label ?? `KRB III ${volcano.name}`,
-            type: 'volcanic_krb3',
-            severity: 'KRITIS',
-            description: `Kawasan Rawan Bencana III ${volcano.name} (BIG/PVMBG).`,
-            geometry: {
-              type: 'Feature',
-              properties: {
-                id: `krb-dynamic-${volcano.code}-${index}`,
-                name: zone.label ?? `KRB III ${volcano.name}`,
-                type: 'volcanic_krb3',
-              },
-              geometry: zone.geometry,
-            },
-            updatedAt: nowIso,
-            source: 'KRB Resmi BIG / PVMBG',
-          }));
-        const laharRecords = toLaharHazardZoneRecords(
-          laharResult.zones,
-          volcano,
-          laharResult.updatedAt ?? nowIso
-        );
-
-        setHazardZones((prev) => {
-          const base = prev.filter(
-            (z) => !z.id.startsWith('krb-dynamic-') && !z.id.startsWith('lahar-osm-')
-          );
-          return [...base, ...krbRecords, ...laharRecords];
-        });
-
-        const laharInfo =
-          laharRecords.length > 0
-            ? ` + ${laharResult.waterwayCount} alur lahar OSM`
-            : '';
         showToast(
           result.fromLiveApi
-            ? `Status ${volcano.name} diperbarui dari MAGMA${laharInfo}.`
-            : `Status ${volcano.name}: ${result.status.source}${laharInfo}.`
+            ? `${catalogItem.name} diperbarui dari MAGMA.`
+            : `${catalogItem.name} aktif dengan zona aman dan rute.`
         );
       } catch {
-        showToast(`Gagal memuat status ${volcano.name}. Menampilkan data terakhir.`);
+        showToast(`Menampilkan data ${catalogItem.name}.`);
       }
     },
     [isOffline, showToast]
+  );
+
+  const handleSelectVolcano = useCallback(
+    async (volcano: VolcanoSummary) => {
+      await handleSelectVolcanoCode(volcano.code);
+    },
+    [handleSelectVolcanoCode]
   );
 
   const handleToggleSquadNavigation = useCallback(() => {
@@ -665,7 +790,7 @@ export function App() {
             onClick={() => setIsAuthModalOpen(true)}
             className="tactical-focus cursor-pointer inline-flex items-center gap-2 min-h-[44px] px-3.5 py-1.5 rounded-lg bg-cmd-ivory border border-cmd-steel text-[14px] font-bold text-ink-primary hover:border-cmd-navy hover:bg-cmd-well transition-all duration-200 ease-out"
           >
-            {user?.role === 'SAR' ? (
+            {user?.role === 'SAR' || user?.role === 'ADMIN' ? (
               <ShieldCheck className="h-4 w-4 text-safe-emerald shrink-0" aria-hidden="true" />
             ) : (
               <User className="h-4 w-4 text-cmd-navy shrink-0" aria-hidden="true" />
@@ -697,9 +822,26 @@ export function App() {
             hazardZones={hazardZones}
             roadReports={mapRoadReports}
             tacticalPoints={allTacticalPoints}
-            activeRoute={activeRoute}
-            volcanoes={volcanoList}
+            activeRoute={isLoggedIn ? activeRoute : null}
+            volcanoes={effectiveVolcanoList}
             volcanoesAreSimulated={volcanoListSimulated}
+            selectedVolcanoCode={selectedVolcanoCode}
+            selectedVolcano={selectedVolcano}
+            trackedUsers={
+              isAdmin
+                ? trackedUsers.map((u) => ({
+                    userId: u.id,
+                    name: u.name,
+                    role: (u.role === 'ADMIN' || u.role === 'SAR' ? u.role : 'PUBLIC'),
+                    lat: u.lat,
+                    lng: u.lng,
+                    inDangerZone: u.inDangerZone,
+                    volcanoName: u.volcanoName,
+                    updatedAt: u.updatedAt,
+                  }))
+                : []
+            }
+            userLocation={userLocation ? [userLocation.lng, userLocation.lat] : null}
             layers={layers}
             flyToTarget={flyToTarget}
             selectedReportId={selectedReportId}
@@ -760,6 +902,9 @@ export function App() {
           <div className="flex h-full min-h-0">
             <LeftControlPanel
               volcanoStatus={volcanoStatus}
+              volcanoList={effectiveVolcanoList}
+              selectedVolcanoCode={selectedVolcanoCode}
+              onSelectVolcanoCode={(code) => void handleSelectVolcanoCode(code)}
               layers={layers}
               onToggleLayer={handleToggleLayer}
               originOptions={originOptions}
@@ -771,9 +916,17 @@ export function App() {
               onDestinationChange={setSelectedDestinationId}
               onVehicleProfileChange={setVehicleProfile}
               onRecalculateRoute={() => void runSafeRouteCalculation(hazardZones, roadReports)}
+              onUseCurrentLocation={handleUseCurrentLocation}
               isCalculatingRoute={isCalculatingRoute}
               activeRoute={activeRoute}
               blockingReportsCount={blockingReportsCount}
+              userRole={userRole}
+              isLoggedIn={isLoggedIn}
+              onOpenAuth={() => setIsAuthModalOpen(true)}
+              trackedUsers={trackedUsers}
+              onFocusUser={(coords) =>
+                setFlyToTarget({ coordinates: coords, zoom: 14.5, nonce: Date.now() })
+              }
             />
           </div>
 
@@ -815,6 +968,9 @@ export function App() {
               {mobileSheet === 'controls' ? (
                 <LeftControlPanel
                   volcanoStatus={volcanoStatus}
+                  volcanoList={effectiveVolcanoList}
+                  selectedVolcanoCode={selectedVolcanoCode}
+                  onSelectVolcanoCode={(code) => void handleSelectVolcanoCode(code)}
                   layers={layers}
                   onToggleLayer={handleToggleLayer}
                   originOptions={originOptions}
@@ -826,9 +982,18 @@ export function App() {
                   onDestinationChange={setSelectedDestinationId}
                   onVehicleProfileChange={setVehicleProfile}
                   onRecalculateRoute={() => void runSafeRouteCalculation(hazardZones, roadReports)}
+                  onUseCurrentLocation={handleUseCurrentLocation}
                   isCalculatingRoute={isCalculatingRoute}
                   activeRoute={activeRoute}
                   blockingReportsCount={blockingReportsCount}
+                  userRole={userRole}
+                  isLoggedIn={isLoggedIn}
+                  onOpenAuth={() => { setMobileSheet('none'); setIsAuthModalOpen(true); }}
+                  trackedUsers={trackedUsers}
+                  onFocusUser={(coords) => {
+                    setMobileSheet('none');
+                    setFlyToTarget({ coordinates: coords, zoom: 14.5, nonce: Date.now() });
+                  }}
                   onCloseMobile={() => setMobileSheet('none')}
                 />
               ) : (

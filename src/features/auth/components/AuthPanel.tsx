@@ -56,7 +56,7 @@ export function AuthPanel() {
       >
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            {user.role === 'SAR' ? (
+            {user.role === 'SAR' || user.role === 'ADMIN' ? (
               <ShieldCheck className="h-5 w-5 shrink-0 text-safe-emerald" aria-hidden="true" />
             ) : (
               <User className="h-5 w-5 shrink-0 text-cmd-navy" aria-hidden="true" />
@@ -64,7 +64,13 @@ export function AuthPanel() {
             <div>
               <p className="text-[16px] font-bold text-ink-primary">{user.name}</p>
               <p className="text-[14px] text-ink-muted">
-                {user.email} ({user.role === 'SAR' ? 'Petugas SAR' : 'Publik'})
+                {user.email} (
+                {user.role === 'ADMIN'
+                  ? 'Admin'
+                  : user.role === 'SAR'
+                    ? 'Petugas SAR'
+                    : 'Publik'}
+                )
               </p>
             </div>
           </div>
@@ -179,7 +185,7 @@ export function AuthPanel() {
         {mode === 'register' ? (
           <div>
             <label htmlFor="auth-invite" className="mb-1 block text-[14px] text-ink-muted">
-              Kode Undangan SAR (opsional, khusus petugas)
+              Kode Undangan SAR / Admin (opsional)
             </label>
             <input
               id="auth-invite"
