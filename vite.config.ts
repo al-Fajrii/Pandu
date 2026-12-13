@@ -7,12 +7,12 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['pwa-icon.svg'],
+      includeAssets: ['pandu-logo.png', 'pwa-icon.svg'],
       manifest: {
-        name: 'PANDU • Tactical Mapping & Evacuation Platform',
+        name: 'PANDU',
         short_name: 'PANDU',
         description:
-          'PANDU — Sistem navigasi taktis lapangan Offline-First untuk Tim SAR saat operasi evakuasi bencana geologi berbasis data MAGMA Indonesia (ESDM).',
+          'PANDU - Sistem navigasi taktis lapangan Offline-First untuk Tim SAR saat operasi evakuasi bencana geologi berbasis data MAGMA Indonesia (ESDM).',
         theme_color: '#F0EFE0',
         background_color: '#F0EFE0',
         display: 'standalone',
@@ -22,14 +22,21 @@ export default defineConfig({
         categories: ['navigation', 'utilities', 'weather'],
         icons: [
           {
+            src: 'pandu-logo.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any maskable',
+          },
+          {
             src: 'pwa-icon.svg',
             sizes: 'any',
             type: 'image/svg+xml',
-            purpose: 'any maskable',
+            purpose: 'any',
           },
         ],
       },
       workbox: {
+        maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
         cleanupOutdatedCaches: true,
         clientsClaim: true,

@@ -457,17 +457,11 @@ export function App() {
       <header className="relative z-30 shrink-0 bg-cmd-ivory border-b border-cmd-steel px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         {/* Left: PANDU Emblem + Title */}
         <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <div
-            aria-hidden="true"
-            className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-full bg-cmd-well border-2 border-cmd-navy"
-          >
-            <svg viewBox="0 0 36 36" className="h-6 w-6 sm:h-7 sm:w-7">
-              <circle cx="18" cy="18" r="15" className="fill-cmd-ivory stroke-cmd-steel" strokeWidth="1.6" />
-              <path d="M18 7.5 L25.5 23.5 L10.5 23.5 Z" className="fill-cmd-navy" />
-              <path d="M18 13 L21.8 21.5 L14.2 21.5 Z" className="fill-cmd-ivory" />
-              <circle cx="18" cy="19.2" r="2.1" className="fill-cmd-steel" />
-            </svg>
-          </div>
+          <img
+            src="/pandu-logo.png"
+            alt="Logo PANDU"
+            className="h-10 w-10 sm:h-11 sm:w-11 shrink-0 rounded-full object-cover border border-cmd-steel bg-cmd-ivory"
+          />
 
           <div className="min-w-0">
             <h1 className="text-[16px] font-bold tracking-[0.06em] uppercase text-ink-primary truncate leading-tight">
