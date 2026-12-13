@@ -1,23 +1,31 @@
-import { Pool, type QueryResult, type QueryResultRow } from 'pg';
-import { AppHttpError } from '../../src/shared/lib/http.ts';
+import { Pool } from 'pg';
 
-let pool: Pool | null = null;
+let pool = null;
 
-export function isDatabaseConfigured(): boolean {
+export class ServerHttpError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.name = 'ServerHttpError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function isDatabaseConfigured() {
   return Boolean(process.env.DATABASE_URL?.trim());
 }
 
-function shouldUseSsl(connectionString: string): boolean {
+function shouldUseSsl(connectionString) {
   return (
     !connectionString.includes('localhost') &&
     !connectionString.includes('127.0.0.1')
   );
 }
 
-export function getPool(): Pool {
+export function getPool() {
   const connectionString = process.env.DATABASE_URL?.trim();
   if (!connectionString) {
-    throw new AppHttpError(
+    throw new ServerHttpError(
       502,
       'UPSTREAM_ERROR',
       'Konfigurasi basis data server belum tersedia.'
@@ -39,16 +47,13 @@ export function getPool(): Pool {
   return pool;
 }
 
-export async function dbQuery<T extends QueryResultRow = QueryResultRow>(
-  text: string,
-  params: unknown[] = []
-): Promise<QueryResult<T>> {
+export async function dbQuery(text, params = []) {
   const activePool = getPool();
   try {
-    return await activePool.query<T>(text, params);
+    return await activePool.query(text, params);
   } catch (err) {
-    if (err instanceof AppHttpError) throw err;
-    throw new AppHttpError(
+    if (err instanceof ServerHttpError) throw err;
+    throw new ServerHttpError(
       502,
       'UPSTREAM_ERROR',
       'Gagal mengakses layanan basis data Pandu.'
@@ -56,7 +61,7 @@ export async function dbQuery<T extends QueryResultRow = QueryResultRow>(
   }
 }
 
-export async function checkDbHealth(): Promise<'connected' | 'unconfigured' | 'error'> {
+export async function checkDbHealth() {
   if (!isDatabaseConfigured()) return 'unconfigured';
   try {
     await dbQuery('SELECT 1');

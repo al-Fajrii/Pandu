@@ -1,12 +1,15 @@
-import { ok } from '../src/shared/lib/http.ts';
-import { handleApiError, jsonResponse } from './routes/_http.ts';
-import { requireUser } from './_lib/auth.ts';
+import {
+  handleServerApiError,
+  jsonResponse,
+  okPayload,
+  requireUser,
+} from './_lib/auth.mjs';
 
 export async function GET(request: Request): Promise<Response> {
   try {
     const user = await requireUser(request);
-    return jsonResponse(ok(user), 200);
+    return jsonResponse(okPayload(user), 200);
   } catch (err) {
-    return handleApiError(err);
+    return handleServerApiError(err);
   }
 }
