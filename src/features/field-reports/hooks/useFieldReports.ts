@@ -44,8 +44,14 @@ export function useFieldReports(): UseFieldReportsResult {
     return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
   }, [refresh]);
 
+  const nowMs = Date.now();
   const blockingReports: BlockingReport[] = reports
-    .filter((r) => r.status === 'BLOCKED' && !r.resolvedAt)
+    .filter(
+      (r) =>
+        r.status === 'BLOCKED' &&
+        !r.resolvedAt &&
+        new Date(r.validUntil).getTime() > nowMs
+    )
     .map((r) => ({ id: r.id, location: { lat: r.lat, lng: r.lng }, radiusM: r.radiusM }));
 
   return { reports, loading, error, lastUpdated, isMock, refresh, blockingReports };

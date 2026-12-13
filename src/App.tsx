@@ -521,6 +521,36 @@ export function App() {
     [roadReports]
   );
 
+  const mapRoadReports = useMemo<RoadReport[]>(() => {
+    const nowMs = Date.now();
+    const mappedFieldReports: RoadReport[] = fieldReports
+      .filter((r) => !r.resolvedAt && new Date(r.validUntil).getTime() > nowMs)
+      .map((r) => ({
+        id: r.id,
+        type:
+          r.status === 'BLOCKED'
+            ? 'landslide_blocked'
+            : r.status === 'LIMITED'
+              ? 'fallen_tree'
+              : 'route_clear',
+        label:
+          r.status === 'BLOCKED'
+            ? 'Jalur Terblokir (SAR)'
+            : r.status === 'LIMITED'
+              ? 'Jalur Terbatas (SAR)'
+              : 'Jalur Lancar (SAR)',
+        unitName: 'TIM SAR',
+        sector: `${r.lat.toFixed(4)}, ${r.lng.toFixed(4)}`,
+        description: r.note,
+        coordinates: [r.lng, r.lat],
+        timestamp: r.createdAt,
+        synced: !isOffline,
+        isBlocking: r.status === 'BLOCKED',
+        bufferMeters: r.radiusM,
+      }));
+    return [...mappedFieldReports, ...roadReports];
+  }, [fieldReports, roadReports, isOffline]);
+
   const defaultOneTapCoords = useMemo<[number, number]>(() => {
     const coords = activeRoute?.routeGeoJson.geometry.coordinates;
     if (coords && coords.length >= 2) {
@@ -719,7 +749,7 @@ export function App() {
         <div className="absolute inset-0 z-0">
           <TacticalMap
             hazardZones={hazardZones}
-            roadReports={roadReports}
+            roadReports={mapRoadReports}
             tacticalPoints={allTacticalPoints}
             activeRoute={activeRoute}
             volcanoes={volcanoList}
@@ -813,6 +843,14 @@ export function App() {
                 isSar={isSar}
                 onRefresh={frRefresh}
                 onCreateClick={() => setIsCreateReportOpen(true)}
+                onSelectReport={(report) => {
+                  setSelectedReportId(report.id);
+                  setFlyToTarget({
+                    coordinates: [report.lng, report.lat],
+                    zoom: 14.3,
+                    nonce: Date.now(),
+                  });
+                }}
                 onClose={() => setShowDesktopRightPanel(false)}
               />
             </div>
@@ -857,6 +895,15 @@ export function App() {
                   isSar={isSar}
                   onRefresh={frRefresh}
                   onCreateClick={() => { setMobileSheet('none'); setIsCreateReportOpen(true); }}
+                  onSelectReport={(report) => {
+                    setMobileSheet('none');
+                    setSelectedReportId(report.id);
+                    setFlyToTarget({
+                      coordinates: [report.lng, report.lat],
+                      zoom: 14.3,
+                      nonce: Date.now(),
+                    });
+                  }}
                   onClose={() => setMobileSheet('none')}
                 />
               )}
@@ -996,7 +1043,18 @@ export function App() {
       <CreateReportModal
         open={isCreateReportOpen}
         onClose={() => setIsCreateReportOpen(false)}
-        onCreated={() => { void frRefresh(); showToast('Laporan lapangan berhasil dikirim.'); }}
+        onCreated={(created) => {
+          void frRefresh();
+          if (created) {
+            setSelectedReportId(created.id);
+            setFlyToTarget({
+              coordinates: [created.lng, created.lat],
+              zoom: 14.3,
+              nonce: Date.now(),
+            });
+          }
+          showToast('Laporan lapangan berhasil dikirim dan ditampilkan di peta.');
+        }}
         pickedLocation={pickedLocation}
       />
 
