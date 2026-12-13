@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  AlertOctagon,
   Compass,
   Map as MapIcon,
   Navigation,
@@ -800,17 +799,6 @@ export function App() {
         aria-label="Navigasi taktis mobile PANDU"
         className="lg:hidden pointer-events-none fixed inset-x-3 bottom-3 z-30 flex flex-col gap-2"
       >
-        {isSar && activeView === 'peta' && (
-          <button
-            type="button"
-            onClick={() => { setMobileSheet('none'); setIsCreateReportOpen(true); }}
-            className="pointer-events-auto tactical-focus cursor-pointer w-full min-h-[48px] px-4 rounded-full bg-cmd-navy hover:opacity-90 text-cmd-ivory font-bold text-[14px] uppercase tracking-wider flex items-center justify-center gap-2 transition-all duration-200 ease-out active:scale-95"
-          >
-            <AlertOctagon className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Buat Laporan Lapangan</span>
-          </button>
-        )}
-
         <div className="pointer-events-auto relative grid grid-cols-4 items-center rounded-2xl border border-cmd-steel bg-cmd-ivory/95 p-1.5 backdrop-blur-sm">
           <span
             aria-hidden="true"
