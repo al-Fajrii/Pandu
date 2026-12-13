@@ -1,12 +1,8 @@
-import { ok, fail } from '../../src/shared/lib/http.ts';
-import { assertSameOrigin, handleApiError, jsonResponse } from '../routes/_http.ts';
+import { ok } from '../../src/shared/lib/http.ts';
+import { assertSameOrigin, handleApiError } from '../routes/_http.ts';
 import { buildClearSessionCookie } from '../_lib/auth.ts';
 
-export default async function handler(request: Request): Promise<Response> {
-  if (request.method !== 'POST') {
-    return jsonResponse(fail('BAD_REQUEST', 'Metode tidak diizinkan.'), 405);
-  }
-
+export async function POST(request: Request): Promise<Response> {
   try {
     assertSameOrigin(request);
     return new Response(JSON.stringify(ok({ loggedOut: true })), {
