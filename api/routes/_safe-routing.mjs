@@ -597,7 +597,7 @@ export function createPostEvacuationPointsHandler(deps = {}) {
   const query = deps.query ?? dbQuery;
   const nowFn = deps.now ?? (() => new Date());
   const requireSar =
-    deps.requireSarActor ?? ((req) => requireRole(req, 'SAR'));
+    deps.requireSarActor ?? ((req) => requireRole(req, ['SAR', 'ADMIN']));
 
   return async function handlePost(request) {
     if (request.method !== 'POST') {
@@ -633,7 +633,7 @@ export function createSafeRouteHandler(deps = {}) {
   const query = deps.query ?? dbQuery;
   const nowFn = deps.now ?? (() => new Date());
   const requireSar =
-    deps.requireSarActor ?? ((req) => requireRole(req, 'SAR'));
+    deps.requireSarActor ?? ((req) => requireRole(req, ['SAR', 'ADMIN']));
 
   return async function handlePost(request) {
     if (request.method !== 'POST') {

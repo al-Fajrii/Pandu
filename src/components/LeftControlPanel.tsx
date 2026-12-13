@@ -5,13 +5,16 @@ import {
   ArrowRight,
   ChevronDown,
   ChevronRight,
+  Crosshair,
   Flame,
   Layers,
+  Lock,
   Mountain,
   RefreshCw,
   Route,
   ShieldCheck,
   Truck,
+  Users,
   Wind,
   X,
 } from 'lucide-react';
@@ -22,10 +25,26 @@ import type {
   TacticalPoint,
   VolcanoAlertLevel,
   VolcanoStatus,
+  VolcanoSummary,
 } from '../types/tactical';
+import type { UserRole } from '../features/auth/types';
+
+export interface TrackedUserItem {
+  id: string;
+  name: string;
+  role: string;
+  lat: number;
+  lng: number;
+  inDangerZone: boolean;
+  volcanoName: string | null;
+  updatedAt: string;
+}
 
 interface LeftControlPanelProps {
   volcanoStatus: VolcanoStatus;
+  volcanoList?: VolcanoSummary[];
+  selectedVolcanoCode?: string;
+  onSelectVolcanoCode?: (code: string) => void;
   layers: LayerVisibility;
   onToggleLayer: (layerKey: keyof LayerVisibility) => void;
   originOptions: TacticalPoint[];
@@ -37,9 +56,15 @@ interface LeftControlPanelProps {
   onDestinationChange: (id: string) => void;
   onVehicleProfileChange: (profile: SarVehicleProfile) => void;
   onRecalculateRoute: () => void;
+  onUseCurrentLocation?: () => void;
   isCalculatingRoute: boolean;
   activeRoute: EvacuationRouteResult | null;
   blockingReportsCount: number;
+  userRole?: UserRole | null;
+  isLoggedIn?: boolean;
+  onOpenAuth?: () => void;
+  trackedUsers?: TrackedUserItem[];
+  onFocusUser?: (coords: [number, number]) => void;
   onCloseMobile?: () => void;
 }
 
@@ -89,6 +114,9 @@ function formatEngineSource(source: EvacuationRouteResult['source']): string {
 
 export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
   volcanoStatus,
+  volcanoList = [],
+  selectedVolcanoCode = 'MER',
+  onSelectVolcanoCode,
   layers,
   onToggleLayer,
   originOptions,
@@ -100,12 +128,20 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
   onDestinationChange,
   onVehicleProfileChange,
   onRecalculateRoute,
+  onUseCurrentLocation,
   isCalculatingRoute,
   activeRoute,
   blockingReportsCount,
+  userRole = null,
+  isLoggedIn = false,
+  onOpenAuth,
+  trackedUsers = [],
+  onFocusUser,
   onCloseMobile,
 }) => {
   const [activityExpanded, setActivityExpanded] = useState<boolean>(false);
+  const canSeeToggles = userRole === 'SAR' || userRole === 'ADMIN';
+  const isAdmin = userRole === 'ADMIN';
 
   const layerControls: Array<{
     key: keyof LayerVisibility;
@@ -117,44 +153,44 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
     {
       key: 'volcanicHazard',
       label: 'Zona Bahaya Vulkanik',
-      meta: `KRB III, ${volcanoStatus.krbRadiusKm} KM`,
+      meta: `KRB III ${volcanoStatus.krbRadiusKm} KM`,
       dotClass: 'bg-[#EF4444]',
       switchActiveClass: 'bg-[#EF4444]',
     },
     {
       key: 'laharAndAsh',
       label: 'Alur Lahar & Sebaran Abu',
-      meta: `Sungai Hulu & Angin ${volcanoStatus.windDirection}`,
-      dotClass: 'bg-[#EA580C]',
-      switchActiveClass: 'bg-[#EA580C]',
+      meta: `Hulu Sungai & Angin ${volcanoStatus.windDirection}`,
+      dotClass: 'bg-[#F97316]',
+      switchActiveClass: 'bg-[#F97316]',
     },
     {
       key: 'landslideZone',
       label: 'Rawan Gerakan Tanah',
-      meta: 'Poligon PVMBG (Penalti Risiko)',
-      dotClass: 'bg-[#D97706]',
-      switchActiveClass: 'bg-[#D97706]',
+      meta: 'Area Rawan Longsor',
+      dotClass: 'bg-[#EAB308]',
+      switchActiveClass: 'bg-[#EAB308]',
     },
     {
       key: 'evacuationRoute',
       label: 'Jalur Evakuasi Utama',
-      meta: 'Open-Source Safe-Routing',
-      dotClass: 'bg-[#059669]',
-      switchActiveClass: 'bg-[#059669]',
+      meta: 'Rute Menuju Zona Aman',
+      dotClass: 'bg-[#10B981]',
+      switchActiveClass: 'bg-[#10B981]',
     },
     {
       key: 'fieldReports',
       label: 'Laporan Tim Lapangan',
-      meta: `${blockingReportsCount} titik blokir aktif`,
+      meta: `${blockingReportsCount} titik hambatan aktif`,
       dotClass: 'bg-[#304B8E]',
       switchActiveClass: 'bg-[#304B8E]',
     },
     {
       key: 'osmRoadGraph',
-      label: 'Graf Jalan Taktis OSM',
-      meta: 'Koridor Offline Lingkar Merapi',
-      dotClass: 'bg-[#2563EB]',
-      switchActiveClass: 'bg-[#2563EB]',
+      label: 'Jaringan Jalan OSM',
+      meta: `Koridor Sekitar ${volcanoStatus.name}`,
+      dotClass: 'bg-[#06B6D4]',
+      switchActiveClass: 'bg-[#06B6D4]',
     },
   ];
 
@@ -188,13 +224,36 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
       {/* Scrollable Inner Widgets */}
       <div className="flex-1 overflow-y-auto tactical-scroll p-3 space-y-3 pb-safe lg:pb-3">
         {/* 1. ACTIVITY WIDGET */}
-        <section className="rounded-xl bg-[#83D7EA]/30 border border-[#4688BD]/50 p-3">
-          <div className="flex items-center gap-2 mb-2.5">
+        <section className="rounded-xl bg-[#83D7EA]/30 border border-[#4688BD]/50 p-3 space-y-2.5">
+          <div className="flex items-center gap-2">
             <Activity className="h-3.5 w-3.5 text-[#304B8E]" aria-hidden="true" />
             <h3 className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#162238]">
-              ACTIVITY WIDGET
+              INFO GUNUNG API MAGMA
             </h3>
           </div>
+
+          {volcanoList.length > 0 && onSelectVolcanoCode && (
+            <div>
+              <label
+                htmlFor="left-panel-volcano-select"
+                className="block text-[11px] font-bold text-[#334A6E] mb-1"
+              >
+                Pilih Gunung Api
+              </label>
+              <select
+                id="left-panel-volcano-select"
+                value={selectedVolcanoCode}
+                onChange={(e) => onSelectVolcanoCode(e.target.value)}
+                className="tactical-focus cursor-pointer w-full min-h-[40px] rounded-lg bg-[#F8F7EE] border border-[#4688BD]/75 hover:border-[#304B8E] px-2.5 py-1.5 text-xs font-bold text-[#162238]"
+              >
+                {volcanoList.map((v) => (
+                  <option key={v.code} value={v.code}>
+                    {v.name} ({v.alertLevel.replace('Level ', '')})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <button
             type="button"
@@ -207,8 +266,8 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
                 <Flame className="h-4 w-4" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[#334A6E]">
-                  STATUS {volcanoStatus.name.toUpperCase()}:
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#334A6E] truncate">
+                  {volcanoStatus.name}
                 </div>
                 <div className="text-xs font-extrabold text-[#B91C1C] tracking-wide truncate">
                   {ALERT_LEVEL_LABELS[volcanoStatus.alertLevel]}
@@ -260,7 +319,8 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
           )}
         </section>
 
-        {/* 2. RADAR LAYER TOGGLE */}
+        {/* 2. RADAR LAYER TOGGLE (SAR & ADMIN saja) */}
+        {canSeeToggles && (
         <section className="rounded-xl bg-[#83D7EA]/30 border border-[#4688BD]/50 p-3">
           <div className="flex items-center justify-between gap-2 mb-2.5">
             <div className="flex items-center gap-2">
@@ -330,132 +390,172 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
             })}
           </div>
         </section>
+        )}
 
-        {/* 3. MULTI-HAZARD OSM SAFE-ROUTING */}
+        {/* 3. SAFE-ROUTING & LOKASI SAAT INI */}
         <section className="rounded-xl bg-[#83D7EA]/30 border border-[#4688BD]/50 p-3 space-y-2.5">
           <div className="flex items-start justify-between gap-2">
             <div className="flex items-start gap-2">
               <Route className="h-3.5 w-3.5 text-[#059669] mt-0.5 shrink-0" aria-hidden="true" />
               <div>
                 <h3 className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#162238] leading-tight">
-                  SAFE-ROUTING TIM SAR
+                  {canSeeToggles ? 'RUTE EVAKUASI TIM SAR' : 'RUTE EVAKUASI PUBLIK'}
                 </h3>
                 <div className="text-[10px] font-mono font-semibold uppercase tracking-wider text-[#334A6E]">
-                  OPEN-SOURCE OSM A* MULTI-BAHAYA
+                  {volcanoStatus.name}
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onRecalculateRoute}
-              disabled={isCalculatingRoute}
-              aria-label="Hitung ulang rute aman"
-              title="Hitung Ulang Rute Aman"
-              className="tactical-focus cursor-pointer flex h-9 w-9 lg:h-8 lg:w-8 items-center justify-center rounded-lg bg-[#F0EFE0] border border-[#4688BD] hover:border-[#304B8E] text-[#304B8E] transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${
-                  isCalculatingRoute ? 'animate-spin motion-reduce:animate-none' : ''
-                }`}
-                aria-hidden="true"
-              />
-            </button>
+            {isLoggedIn && (
+              <button
+                type="button"
+                onClick={onRecalculateRoute}
+                disabled={isCalculatingRoute}
+                aria-label="Hitung ulang rute aman"
+                title="Hitung Ulang Rute Aman"
+                className="tactical-focus cursor-pointer flex h-9 w-9 lg:h-8 lg:w-8 items-center justify-center rounded-lg bg-[#F0EFE0] border border-[#4688BD] hover:border-[#304B8E] text-[#304B8E] transition-colors duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    isCalculatingRoute ? 'animate-spin motion-reduce:animate-none' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+            )}
           </div>
 
-          {/* Profil Kendaraan / Unit SAR */}
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#334A6E]">
-              <Truck className="h-3 w-3 text-[#304B8E]" aria-hidden="true" />
-              <span>Profil Unit SAR:</span>
+          {!isLoggedIn ? (
+            <div className="rounded-lg bg-[#F0EFE0] border border-[#4688BD]/60 p-3 space-y-2.5">
+              <div className="flex items-start gap-2 text-xs text-[#162238]">
+                <Lock className="h-4 w-4 text-[#304B8E] shrink-0 mt-0.5" aria-hidden="true" />
+                <p className="leading-snug">
+                  Masuk terlebih dahulu untuk mengakses rute dari lokasi Anda ke zona aman dan membagi lokasi GPS saat evakuasi.
+                </p>
+              </div>
+              {onOpenAuth && (
+                <button
+                  type="button"
+                  onClick={onOpenAuth}
+                  className="tactical-focus cursor-pointer w-full min-h-[40px] rounded-lg bg-[#304B8E] text-white text-xs font-bold hover:opacity-90 transition-opacity"
+                >
+                  Masuk Akun Pandu
+                </button>
+              )}
             </div>
-            <div
-              role="group"
-              aria-label="Pilih profil kendaraan regu SAR"
-              className="relative grid grid-cols-3 rounded-lg bg-cmd-ivory border border-cmd-steel p-1"
-            >
-              <span
-                aria-hidden="true"
-                style={{
-                  transform: `translateX(${Math.max(
-                    0,
-                    VEHICLE_PROFILES.findIndex((p) => p.id === vehicleProfile)
-                  ) * 100}%)`,
-                }}
-                className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(33.3333%-2.66px)] rounded-md bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-              />
-              {VEHICLE_PROFILES.map((prof) => {
-                const selected = vehicleProfile === prof.id;
-                return (
-                  <button
-                    key={prof.id}
-                    type="button"
-                    onClick={() => onVehicleProfileChange(prof.id)}
-                    aria-pressed={selected}
-                    className={`relative z-10 tactical-focus cursor-pointer py-1.5 px-1 rounded-md text-[10px] font-bold leading-tight text-center transition-colors duration-200 active:scale-95 ${
-                      selected
-                        ? 'text-cmd-ivory font-extrabold'
-                        : 'text-ink-muted hover:text-ink-primary'
-                    }`}
-                  >
-                    {prof.shortLabel}
-                  </button>
-                );
-              })}
-            </div>
-            <p className="text-[10px] text-[#334A6E] leading-snug">
-              {selectedProfileMeta.desc}
-            </p>
-          </div>
+          ) : (
+            <>
+              {onUseCurrentLocation && (
+                <button
+                  type="button"
+                  onClick={onUseCurrentLocation}
+                  className="tactical-focus cursor-pointer w-full min-h-[40px] rounded-lg bg-[#304B8E] text-white px-3 py-2 text-xs font-bold flex items-center justify-center gap-2 hover:opacity-90 transition-opacity active:scale-95"
+                >
+                  <Crosshair className="h-4 w-4" aria-hidden="true" />
+                  <span>Gunakan Lokasi Saat Ini</span>
+                </button>
+              )}
 
-          {/* Horizontal Asal -> Tujuan Selectors */}
-          <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2 pb-2.5 border-b border-[#4688BD]/40">
-            <div className="min-w-0">
-              <label
-                htmlFor="route-origin-select"
-                className="block text-[10px] font-bold text-[#334A6E] mb-1"
-              >
-                Titik Asal:
-              </label>
-              <select
-                id="route-origin-select"
-                value={selectedOriginId}
-                onChange={(e) => onOriginChange(e.target.value)}
-                className="tactical-focus cursor-pointer w-full min-h-[38px] lg:min-h-[34px] rounded-lg bg-[#F8F7EE] border border-[#4688BD]/75 hover:border-[#304B8E] px-2 py-1 text-xs lg:text-[11px] font-bold text-[#162238] truncate"
-              >
-                {originOptions.map((pt) => (
-                  <option key={pt.id} value={pt.id}>
-                    {pt.shortName}
-                  </option>
-                ))}
-              </select>
-            </div>
+              {canSeeToggles && (
+                <>
+                  {/* Profil Kendaraan / Unit SAR */}
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-1.5 text-[10px] font-bold text-[#334A6E]">
+                      <Truck className="h-3 w-3 text-[#304B8E]" aria-hidden="true" />
+                      <span>Profil Unit SAR</span>
+                    </div>
+                    <div
+                      role="group"
+                      aria-label="Pilih profil kendaraan regu SAR"
+                      className="relative grid grid-cols-3 rounded-lg bg-cmd-ivory border border-cmd-steel p-1"
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          transform: `translateX(${Math.max(
+                            0,
+                            VEHICLE_PROFILES.findIndex((p) => p.id === vehicleProfile)
+                          ) * 100}%)`,
+                        }}
+                        className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(33.3333%-2.66px)] rounded-md bg-cmd-navy transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+                      />
+                      {VEHICLE_PROFILES.map((prof) => {
+                        const selected = vehicleProfile === prof.id;
+                        return (
+                          <button
+                            key={prof.id}
+                            type="button"
+                            onClick={() => onVehicleProfileChange(prof.id)}
+                            aria-pressed={selected}
+                            className={`relative z-10 tactical-focus cursor-pointer py-1.5 px-1 rounded-md text-[10px] font-bold leading-tight text-center transition-colors duration-200 active:scale-95 ${
+                              selected
+                                ? 'text-cmd-ivory font-extrabold'
+                                : 'text-ink-muted hover:text-ink-primary'
+                            }`}
+                          >
+                            {prof.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-[#334A6E] leading-snug">
+                      {selectedProfileMeta.desc}
+                    </p>
+                  </div>
 
-            <ArrowRight className="h-4 w-4 text-[#304B8E] mb-2 shrink-0" aria-hidden="true" />
+                  {/* Horizontal Asal -> Tujuan Selectors */}
+                  <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2 pb-2.5 border-b border-[#4688BD]/40">
+                    <div className="min-w-0">
+                      <label
+                        htmlFor="route-origin-select"
+                        className="block text-[10px] font-bold text-[#334A6E] mb-1"
+                      >
+                        Titik Asal
+                      </label>
+                      <select
+                        id="route-origin-select"
+                        value={selectedOriginId}
+                        onChange={(e) => onOriginChange(e.target.value)}
+                        className="tactical-focus cursor-pointer w-full min-h-[38px] lg:min-h-[34px] rounded-lg bg-[#F8F7EE] border border-[#4688BD]/75 hover:border-[#304B8E] px-2 py-1 text-xs lg:text-[11px] font-bold text-[#162238] truncate"
+                      >
+                        {originOptions.map((pt) => (
+                          <option key={pt.id} value={pt.id}>
+                            {pt.shortName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
 
-            <div className="min-w-0">
-              <label
-                htmlFor="route-destination-select"
-                className="block text-[10px] font-bold text-[#334A6E] mb-1"
-              >
-                Posko Aman:
-              </label>
-              <select
-                id="route-destination-select"
-                value={selectedDestinationId}
-                onChange={(e) => onDestinationChange(e.target.value)}
-                className="tactical-focus cursor-pointer w-full min-h-[38px] lg:min-h-[34px] rounded-lg bg-[#F8F7EE] border border-[#4688BD]/75 hover:border-[#304B8E] px-2 py-1 text-xs lg:text-[11px] font-bold text-[#162238] truncate"
-              >
-                {destinationOptions.map((pt) => (
-                  <option key={pt.id} value={pt.id}>
-                    {pt.shortName}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+                    <ArrowRight className="h-4 w-4 text-[#304B8E] mb-2 shrink-0" aria-hidden="true" />
+
+                    <div className="min-w-0">
+                      <label
+                        htmlFor="route-destination-select"
+                        className="block text-[10px] font-bold text-[#334A6E] mb-1"
+                      >
+                        Posko Aman
+                      </label>
+                      <select
+                        id="route-destination-select"
+                        value={selectedDestinationId}
+                        onChange={(e) => onDestinationChange(e.target.value)}
+                        className="tactical-focus cursor-pointer w-full min-h-[38px] lg:min-h-[34px] rounded-lg bg-[#F8F7EE] border border-[#4688BD]/75 hover:border-[#304B8E] px-2 py-1 text-xs lg:text-[11px] font-bold text-[#162238] truncate"
+                      >
+                        {destinationOptions.map((pt) => (
+                          <option key={pt.id} value={pt.id}>
+                            {pt.shortName}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </>
+              )}
+            </>
+          )}
 
           {/* Status, Avoided Hazards & Tactical Warnings */}
-          {activeRoute && (
+          {isLoggedIn && activeRoute && (
             <div className="space-y-2">
               <div className="rounded-lg bg-[#F0EFE0] border border-[#4688BD]/60 p-2.5 space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
@@ -472,7 +572,7 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
                           : 'text-[#B45309]'
                       }
                     >
-                      STATUS: {activeRoute.safetyStatus}
+                      {activeRoute.safetyStatus === 'AMAN' ? 'Rute Aman' : 'Perlu Perhatian'}
                     </span>
                   </span>
                   <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#83D7EA]/45 text-[#162238]">
@@ -488,7 +588,7 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
                         key={item}
                         className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-[#065F46] border border-emerald-600/30"
                       >
-                        ✓ Bebas {item}
+                        Bebas {item}
                       </span>
                     ))}
                   </div>
@@ -502,7 +602,7 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
                         key={idx}
                         className="text-[10px] font-semibold text-[#92400E] bg-amber-500/15 border border-amber-500/40 rounded px-2 py-1 leading-snug"
                       >
-                        ⚠ {warn}
+                        {warn}
                       </div>
                     ))}
                   </div>
@@ -511,20 +611,85 @@ export const LeftControlPanel: React.FC<LeftControlPanelProps> = ({
 
               <div className="flex items-center justify-between text-[11px] font-mono text-[#334A6E] bg-[#F0EFE0] border border-[#4688BD]/60 rounded-lg px-3 py-2 tabular-telemetry">
                 <span>
-                  JARAK:{' '}
+                  JARAK{' '}
                   <strong className="text-[#162238]">{activeRoute.distanceKm.toFixed(1)} KM</strong>
                 </span>
                 <span className="text-[#4688BD]" aria-hidden="true">
                   |
                 </span>
                 <span>
-                  ETA:{' '}
+                  ETA{' '}
                   <strong className="text-[#047857]">{activeRoute.durationMinutes} MNT</strong>
                 </span>
               </div>
             </div>
           )}
         </section>
+
+        {/* 4. PANTAUAN LOKASI PENGGUNA (ADMIN SAJA) */}
+        {isAdmin && (
+          <section className="rounded-xl bg-[#83D7EA]/30 border border-[#4688BD]/50 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Users className="h-3.5 w-3.5 text-[#304B8E]" aria-hidden="true" />
+                <h3 className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#162238]">
+                  PANTAUAN PENGGUNA
+                </h3>
+              </div>
+              <span className="text-[10px] font-mono font-bold text-[#304B8E]">
+                {trackedUsers.length} aktif
+              </span>
+            </div>
+
+            {trackedUsers.length === 0 ? (
+              <p className="text-[11px] text-[#334A6E] bg-[#F0EFE0] border border-[#4688BD]/50 rounded-lg p-2.5">
+                Belum ada pengguna Publik atau SAR yang membagikan lokasi GPS.
+              </p>
+            ) : (
+              <div className="space-y-1.5 max-h-52 overflow-y-auto tactical-scroll pr-0.5">
+                {trackedUsers.map((u) => (
+                  <div
+                    key={u.id}
+                    className={`rounded-lg border p-2 flex items-center justify-between gap-2 ${
+                      u.inDangerZone
+                        ? 'bg-red-50 border-[#EF4444]'
+                        : 'bg-[#F0EFE0] border-[#4688BD]/60'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-[#162238] truncate">
+                          {u.name}
+                        </span>
+                        <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#304B8E] text-white">
+                          {u.role}
+                        </span>
+                        {u.inDangerZone && (
+                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#EF4444] text-white">
+                            ZONA BAHAYA
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] font-mono text-[#334A6E] truncate">
+                        {u.lat.toFixed(4)}, {u.lng.toFixed(4)}
+                        {u.volcanoName ? ` (${u.volcanoName})` : ''}
+                      </div>
+                    </div>
+                    {onFocusUser && (
+                      <button
+                        type="button"
+                        onClick={() => onFocusUser([u.lng, u.lat])}
+                        className="tactical-focus cursor-pointer shrink-0 rounded-md bg-[#304B8E] text-white px-2 py-1 text-[10px] font-bold hover:opacity-90"
+                      >
+                        Fokus
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </div>
     </aside>
   );

@@ -1,4 +1,4 @@
-export type UserRole = 'PUBLIC' | 'SAR';
+export type UserRole = 'PUBLIC' | 'SAR' | 'ADMIN';
 
 export interface AuthUser {
   id: string;

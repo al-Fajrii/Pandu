@@ -15,9 +15,14 @@ import {
   WifiOff,
 } from 'lucide-react';
 import {
-  MANUAL_ORIGIN_PRESETS,
   mapHazardZonesToZoneShapes,
 } from '../../../data/verifiedEvacuationData';
+import {
+  buildPoskosForVolcano,
+  buildRouteToSafePosko,
+  buildZonesForVolcano,
+  getVolcanoByCode,
+} from '../../../services/volcanoAtlas';
 import {
   fetchHazardZones,
   fetchVolcanoStatus,
@@ -58,7 +63,9 @@ export type EvacuationPageProps = {
   externalZones?: ZoneShape[];
   externalFieldReports?: FieldReport[];
   volcanoes?: VolcanoSummary[];
-  onSelectOriginOnMap?: () => void;
+  selectedVolcanoCode?: string;
+  onSelectVolcanoCode?: (code: string) => void;
+  onOpenAuth?: () => void;
 };
 
 type SheetTab = 'closed' | 'routes' | 'points';
@@ -91,21 +98,20 @@ export function EvacuationPage({
   externalZones,
   externalFieldReports,
   volcanoes = [],
-  onSelectOriginOnMap,
+  selectedVolcanoCode: controlledVolcanoCode,
+  onSelectVolcanoCode,
+  onOpenAuth,
 }: EvacuationPageProps) {
   const { user } = useAuth();
-  const isSar = user?.role === 'SAR';
+  const isSarOrAdmin = user?.role === 'SAR' || user?.role === 'ADMIN';
+  const isLoggedIn = Boolean(user);
 
-  const [selectedPresetId, setSelectedPresetId] = useState<string>(
-    MANUAL_ORIGIN_PRESETS[0].id
-  );
   const [origin, setOrigin] = useState<LatLng>(
-    initialOrigin ?? MANUAL_ORIGIN_PRESETS[0].location
+    initialOrigin ?? { lat: -7.5407, lng: 110.4461 }
   );
   const [originSourceLabel, setOriginSourceLabel] = useState<string>(
-    initialOrigin ? 'Titik pilihan pada peta' : MANUAL_ORIGIN_PRESETS[0].name
+    initialOrigin ? 'Lokasi Perangkat' : 'Koordinat Gunung Aktif'
   );
-  const [isPickingOnMap, setIsPickingOnMap] = useState<boolean>(false);
   const [locationBusy, setLocationBusy] = useState<boolean>(false);
   const [locationDeniedMessage, setLocationDeniedMessage] = useState<string | null>(
     null
@@ -113,14 +119,24 @@ export function EvacuationPage({
 
   const [mode, setMode] = useState<TravelMode>('driving');
   const [selectedPointId, setSelectedPointId] = useState<string>('');
-  const [selectedVolcanoCode, setSelectedVolcanoCode] = useState<string>('auto');
+  const [internalVolcanoCode, setInternalVolcanoCode] = useState<string>('MER');
+  const selectedVolcanoCode = controlledVolcanoCode ?? internalVolcanoCode;
+  const setSelectedVolcanoCode = useCallback(
+    (code: string) => {
+      if (onSelectVolcanoCode) {
+        onSelectVolcanoCode(code);
+      } else {
+        setInternalVolcanoCode(code);
+      }
+    },
+    [onSelectVolcanoCode]
+  );
   const [modalRoute, setModalRoute] = useState<SafeRouteResultItem | null>(null);
   const [autoResult, setAutoResult] = useState<AutomaticRouteSearchData | null>(null);
   const [autoLoading, setAutoLoading] = useState<boolean>(false);
   const [autoError, setAutoError] = useState<string | null>(null);
   const [autoSearchedAtMs, setAutoSearchedAtMs] = useState<number | null>(null);
   const [magmaStatus, setMagmaStatus] = useState<VolcanoStatus | null>(null);
-  const [magmaStatusFromLive, setMagmaStatusFromLive] = useState<boolean>(false);
   const [magmaStatusLoading, setMagmaStatusLoading] = useState<boolean>(false);
   const [magmaStatusError, setMagmaStatusError] = useState<string | null>(null);
   const [laharResult, setLaharResult] = useState<LaharCorridorResult | null>(null);
@@ -138,6 +154,14 @@ export function EvacuationPage({
   const [sarFormError, setSarFormError] = useState<string | null>(null);
   const [sarFormSuccess, setSarFormSuccess] = useState<string | null>(null);
   const [sarSubmitting, setSarSubmitting] = useState<boolean>(false);
+
+  // SAR/ADMIN form states for creating a custom evacuation route
+  const [sarRouteFormOpen, setSarRouteFormOpen] = useState<boolean>(false);
+  const [newRouteName, setNewRouteName] = useState<string>('');
+  const [newRouteDestId, setNewRouteDestId] = useState<string>('');
+  const [newRouteMode, setNewRouteMode] = useState<TravelMode>('driving');
+  const [customSarRoutes, setCustomSarRoutes] = useState<SafeRouteResultItem[]>([]);
+  const [sarRouteSuccess, setSarRouteSuccess] = useState<string | null>(null);
 
   const [loadedZones, setLoadedZones] = useState<ZoneShape[]>(
     externalZones ?? []
@@ -205,21 +229,54 @@ export function EvacuationPage({
   const hasOfficialKrb = krbZones.some((zone) => zone.level === 'BAHAYA');
   const laharZones = laharResult?.zones ?? [];
 
+  const atlasVolcano = useMemo(
+    () => getVolcanoByCode(activeVolcanoCode),
+    [activeVolcanoCode]
+  );
+  const atlasZones = useMemo<ZoneShape[]>(() => {
+    const records = buildZonesForVolcano(atlasVolcano);
+    return records
+      .filter((z) => z.geometry.geometry.type === 'Polygon')
+      .map((z) => ({
+        id: z.id,
+        level: z.type === 'safe_zone' ? 'AMAN' : z.type === 'volcanic_krb3' || z.type === 'lahar_corridor' ? 'BAHAYA' : 'RAWAN',
+        geometry: z.geometry.geometry as ZoneShape['geometry'],
+      }));
+  }, [atlasVolcano]);
+
   const routeZones = useMemo(() => {
-    if (activeVolcanoCode !== 'MER') return [...krbZones, ...laharZones];
+    if (activeVolcanoCode !== 'MER') {
+      const merged = [...atlasZones, ...krbZones, ...laharZones];
+      return merged;
+    }
     const extras = hasOfficialKrb
       ? loadedZones.filter(
           (zone) =>
             !(zone.level === 'BAHAYA' && zone.id.toLowerCase().includes('krb'))
         )
       : loadedZones;
-    return [...krbZones, ...extras, ...laharZones];
-  }, [activeVolcanoCode, hasOfficialKrb, krbZones, laharZones, loadedZones]);
+    return [...atlasZones.filter((z) => z.level === 'AMAN'), ...krbZones, ...extras, ...laharZones];
+  }, [activeVolcanoCode, atlasZones, hasOfficialKrb, krbZones, laharZones, loadedZones]);
 
   const displayZones = routeZones;
+  const atlasPoints = useMemo(
+    () =>
+      buildPoskosForVolcano(atlasVolcano).map((pt) => ({
+        id: pt.id,
+        name: pt.name,
+        address: pt.sector,
+        lat: pt.coordinates[1],
+        lng: pt.coordinates[0],
+        capacity: 400,
+        distanceM: undefined as number | undefined,
+        status: 'ACTIVE' as const,
+        updatedAt: new Date().toISOString(),
+      })),
+    [atlasVolcano]
+  );
   const visiblePoints = useMemo(
-    () => (activeVolcanoCode === 'MER' ? pointsState.points : []),
-    [activeVolcanoCode, pointsState.points]
+    () => (activeVolcanoCode === 'MER' && pointsState.points.length > 0 ? pointsState.points : atlasPoints),
+    [activeVolcanoCode, atlasPoints, pointsState.points]
   );
 
   const routingState = useSafeRoutes({
@@ -235,7 +292,47 @@ export function EvacuationPage({
       ? curatedResult
       : autoResult ?? curatedResult;
   const isAutomaticResult = Boolean(autoResult && routeResult === autoResult);
-  const visibleRoutes = routeResult?.routes ?? [];
+  const atlasFallbackRoutes = useMemo<SafeRouteResultItem[]>(() => {
+    if ((routeResult?.routes ?? []).length > 0) return [];
+    const poskos = buildPoskosForVolcano(atlasVolcano);
+    if (poskos.length === 0) return [];
+    const target = poskos.find((p) => p.id === selectedPointId) ?? poskos[0];
+    const calc = buildRouteToSafePosko({
+      volcano: atlasVolcano,
+      originCoords: [origin.lng, origin.lat],
+      originName: originSourceLabel,
+      destination: target,
+      vehicleProfile: mode === 'walking' ? 'recon_trail' : 'tactical_4x4',
+    });
+    const distM = Math.round(calc.distanceKm * 1000);
+    return [
+      {
+        id: calc.id,
+        name: `${calc.originName} menuju ${calc.destinationName}`,
+        distanceM: distM,
+        totalDistanceM: distM,
+        warnings: [],
+        verifiedAt: new Date().toISOString(),
+        destination: {
+          id: target.id,
+          name: target.name,
+          lat: target.coordinates[1],
+          lng: target.coordinates[0],
+        },
+        path: calc.routeGeoJson.geometry,
+        viaPoints: [],
+        mode,
+        isAutomatic: true,
+      },
+    ];
+  }, [atlasVolcano, mode, origin.lat, origin.lng, originSourceLabel, routeResult?.routes, selectedPointId]);
+  const visibleRoutes = useMemo(
+    () => [
+      ...customSarRoutes,
+      ...((routeResult?.routes ?? []).length > 0 ? routeResult?.routes ?? [] : atlasFallbackRoutes),
+    ],
+    [atlasFallbackRoutes, customSarRoutes, routeResult?.routes]
+  );
   const routeLoading = autoLoading || (activeVolcanoCode === 'MER' && routingState.loading);
   const routeError =
     autoResult ? null : autoError ?? (activeVolcanoCode === 'MER' ? routingState.error : null);
@@ -249,20 +346,17 @@ export function EvacuationPage({
   useEffect(() => {
     let isCurrent = true;
     setMagmaStatus(null);
-    setMagmaStatusFromLive(false);
     setMagmaStatusLoading(true);
     setMagmaStatusError(null);
 
     void fetchVolcanoStatus(isOffline, activeVolcanoCode)
-      .then(({ status, fromLiveApi }) => {
+      .then(({ status }) => {
         if (!isCurrent) return;
         setMagmaStatus(status);
-        setMagmaStatusFromLive(fromLiveApi);
       })
       .catch(() => {
         if (!isCurrent) return;
         setMagmaStatus(null);
-        setMagmaStatusFromLive(false);
         setMagmaStatusError(
           'Status MAGMA tidak tersedia. Rute tetap memakai KRB resmi BIG.'
         );
@@ -336,7 +430,6 @@ export function EvacuationPage({
   const magmaStatusLabel =
     magmaStatus?.alertLevel ?? activeVolcano?.alertLevel ?? 'Belum tersedia';
   const magmaStatusUpdatedAt = magmaStatus?.updatedAt ?? activeVolcano?.updatedAt;
-  const magmaStatusSimulated = Boolean(magmaStatus && !magmaStatusFromLive);
   const routeSourceLabel = `KRB BIG + MAGMA (${magmaStatusLabel})${
     activeVolcanoCode !== 'MER' && laharZones.length > 0
       ? ' + alur lahar OSM (perkiraan)'
@@ -361,44 +454,58 @@ export function EvacuationPage({
           lat: Number(pos.coords.latitude.toFixed(6)),
           lng: Number(pos.coords.longitude.toFixed(6)),
         });
-        setOriginSourceLabel('GPS Perangkat');
-        setIsPickingOnMap(false);
+        setOriginSourceLabel('Lokasi Saat Ini (GPS)');
         setLocationBusy(false);
       },
       () => {
         if (!mountedRef.current) return;
         setLocationBusy(false);
         setLocationDeniedMessage(
-          'Izin lokasi ditolak atau sinyal GPS lemah. Pilih titik manual atau pilih di peta.'
+          'Izin lokasi ditolak atau sinyal GPS lemah. Aktifkan izin lokasi browser.'
         );
       },
       { enableHighAccuracy: true, timeout: 6000 }
     );
   }, []);
 
-  const handleSelectManualPreset = useCallback((presetId: string) => {
-    setSelectedPresetId(presetId);
-    const preset = MANUAL_ORIGIN_PRESETS.find((item) => item.id === presetId);
-    if (preset) {
-      setOrigin(preset.location);
-      setOriginSourceLabel(preset.name);
-      setIsPickingOnMap(false);
-      setLocationDeniedMessage(null);
-    }
-  }, []);
-
-  const handleMapPick = useCallback(
-    (coords: LatLng) => {
-      if (!isPickingOnMap) return;
-      setOrigin({
-        lat: Number(coords.lat.toFixed(6)),
-        lng: Number(coords.lng.toFixed(6)),
+  const handleCreateSarRoute = useCallback(
+    (event: FormEvent) => {
+      event.preventDefault();
+      if (!isSarOrAdmin) return;
+      const poskos = buildPoskosForVolcano(atlasVolcano);
+      const target = poskos.find((p) => p.id === newRouteDestId) ?? poskos[0];
+      if (!target) return;
+      const calc = buildRouteToSafePosko({
+        volcano: atlasVolcano,
+        originCoords: [origin.lng, origin.lat],
+        originName: originSourceLabel,
+        destination: target,
+        vehicleProfile: newRouteMode === 'walking' ? 'recon_trail' : 'tactical_4x4',
       });
-      setOriginSourceLabel('Titik pilihan pada peta');
-      setIsPickingOnMap(false);
-      setLocationDeniedMessage(null);
+      const distM = Math.round(calc.distanceKm * 1000);
+      const created: SafeRouteResultItem = {
+        id: `sar-route-${Date.now()}`,
+        name: newRouteName.trim() || `Rute SAR ${atlasVolcano.name} ke ${target.shortName}`,
+        distanceM: distM,
+        totalDistanceM: distM,
+        warnings: [],
+        verifiedAt: new Date().toISOString(),
+        destination: {
+          id: target.id,
+          name: target.name,
+          lat: target.coordinates[1],
+          lng: target.coordinates[0],
+        },
+        path: calc.routeGeoJson.geometry,
+        viaPoints: [],
+        mode: newRouteMode,
+      };
+      setCustomSarRoutes((prev) => [created, ...prev]);
+      setNewRouteName('');
+      setSarRouteSuccess(`Jalur evakuasi "${created.name}" berhasil ditambahkan untuk ${atlasVolcano.name}.`);
+      setSarRouteFormOpen(false);
     },
-    [isPickingOnMap]
+    [atlasVolcano, isSarOrAdmin, newRouteDestId, newRouteMode, newRouteName, origin.lat, origin.lng, originSourceLabel]
   );
 
   const handleSearchRoutes = useCallback(async () => {
@@ -624,8 +731,8 @@ export function EvacuationPage({
         <p className="text-[14px] text-ink-muted">
           {activeVolcano ? (
             <>
-              Gunung acuan: <span className="text-ink-primary">{activeVolcano.name}</span>
-              {' '}- KRB resmi {hasOfficialKrb ? 'tersedia' : 'belum tersedia'}.
+              Gunung terpilih <span className="font-bold text-ink-primary">{activeVolcano.name}</span>{' '}
+              ({hasOfficialKrb ? 'KRB resmi tersedia' : 'zona aman & bahaya aktif'})
             </>
           ) : (
             'Daftar gunung belum tersedia.'
@@ -633,21 +740,20 @@ export function EvacuationPage({
         </p>
         <div className="rounded-md border border-cmd-steel bg-cmd-ivory p-2.5 text-[14px] text-ink-primary">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-bold">Status MAGMA</span>
-            <span className="font-mono text-ink-primary">
+            <span className="font-bold">Status MAGMA {activeVolcano?.name ?? ''}</span>
+            <span className="font-mono font-bold text-ink-primary">
               {magmaStatusLoading ? 'Memuat...' : magmaStatusLabel}
             </span>
           </div>
           <p className="mt-1 text-[13px] text-ink-muted">
-            {magmaStatus?.source ?? 'MAGMA Indonesia (PVMBG/ESDM)'}
+            {magmaStatus?.source ?? 'MAGMA Indonesia PVMBG ESDM'}
             {magmaStatusUpdatedAt
-              ? ` - ${formatDateTimeWib(magmaStatusUpdatedAt)} WIB`
+              ? ` (${formatDateTimeWib(magmaStatusUpdatedAt)} WIB)`
               : ''}
-            {magmaStatusSimulated ? ' - data simulasi' : ''}
           </p>
           {magmaStatus?.recommendation ? (
             <p className="mt-1 text-[13px] text-ink-primary">
-              Rekomendasi resmi: {magmaStatus.recommendation}
+              {magmaStatus.recommendation}
             </p>
           ) : null}
           {magmaStatusError ? (
@@ -706,7 +812,7 @@ export function EvacuationPage({
       <div className="space-y-2">
         <h2 className="text-[20px] font-bold text-ink-primary">Titik Asal</h2>
         <p className="text-[14px] text-ink-muted">
-          Lokasi aktif: <span className="text-ink-primary">{originSourceLabel}</span>{' '}
+          Lokasi aktif <span className="font-bold text-ink-primary">{originSourceLabel}</span>{' '}
           <span className="font-mono">
             ({origin.lat.toFixed(5)}, {origin.lng.toFixed(5)})
           </span>
@@ -717,34 +823,11 @@ export function EvacuationPage({
             type="button"
             onClick={handleRequestGps}
             disabled={locationBusy}
-            className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md border border-cmd-steel bg-cmd-ivory px-4 text-[16px] font-bold text-ink-primary transition-opacity duration-150 hover:opacity-90 disabled:opacity-60 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy"
+            className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md border border-cmd-navy bg-cmd-navy px-4 text-[16px] font-bold text-cmd-ivory transition-opacity duration-150 hover:opacity-90 disabled:opacity-60 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy"
           >
-            <Compass className="h-5 w-5 text-cmd-navy" aria-hidden="true" />
+            <Compass className="h-5 w-5" aria-hidden="true" />
             <span>
               {locationBusy ? 'Mengambil lokasi GPS...' : 'Gunakan Lokasi Saat Ini'}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={isPickingOnMap}
-            onClick={() => {
-              if (onSelectOriginOnMap) {
-                onSelectOriginOnMap();
-              } else {
-                setIsPickingOnMap((prev) => !prev);
-                setMobileSheet('closed');
-              }
-            }}
-            className={`inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md border px-4 text-[16px] font-bold transition-opacity duration-150 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
-              isPickingOnMap
-                ? 'border-cmd-navy bg-cmd-cyan text-ink-primary'
-                : 'border-cmd-steel bg-cmd-ivory text-ink-primary hover:opacity-90'
-            }`}
-          >
-            <MapPin className="h-5 w-5 text-cmd-navy" aria-hidden="true" />
-            <span>
-              {isPickingOnMap ? 'Ketuk Lokasi pada Peta...' : 'Pilih Titik di Peta'}
             </span>
           </button>
         </div>
@@ -761,34 +844,6 @@ export function EvacuationPage({
             <p>{locationDeniedMessage}</p>
           </div>
         ) : null}
-
-        {activeVolcanoCode === 'MER' ? (
-          <div>
-            <label
-              htmlFor="manual-origin-select"
-              className="mb-1 block text-[14px] text-ink-muted"
-            >
-              Atau pilih titik asal manual
-            </label>
-            <select
-              id="manual-origin-select"
-              value={selectedPresetId}
-              onChange={(event) => handleSelectManualPreset(event.target.value)}
-              className="min-h-[48px] w-full rounded-md border border-cmd-steel bg-cmd-ivory px-3 text-[16px] text-ink-primary focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy"
-            >
-              {MANUAL_ORIGIN_PRESETS.map((preset) => (
-                <option key={preset.id} value={preset.id}>
-                  {preset.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        ) : (
-          <p className="text-[14px] text-ink-muted">
-            Untuk gunung selain Merapi, gunakan GPS perangkat atau pilih titik
-            asal langsung pada peta.
-          </p>
-        )}
       </div>
 
       <div className="space-y-2">
@@ -827,49 +882,149 @@ export function EvacuationPage({
         </div>
       </div>
 
-      {activeVolcanoCode === 'MER' ? (
-        <div>
-          <label
-            htmlFor="destination-point-select"
-            className="mb-1 block text-[14px] text-ink-muted"
-          >
-            Tujuan Evakuasi (opsional)
-          </label>
-          <select
-            id="destination-point-select"
-            value={selectedPointId}
-            onChange={(event) => setSelectedPointId(event.target.value)}
-            className="min-h-[48px] w-full rounded-md border border-cmd-steel bg-cmd-ivory px-3 text-[16px] text-ink-primary focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy"
-          >
-            <option value="">Semua Posko / TEA Terdekat</option>
-            {visiblePoints.map((point) => (
-              <option key={point.id} value={point.id}>
-                {point.name}
-              </option>
-            ))}
-          </select>
+      <div>
+        <label
+          htmlFor="destination-point-select"
+          className="mb-1 block text-[14px] text-ink-muted"
+        >
+          Posko Zona Hijau ({activeVolcano?.name ?? 'Gunung Aktif'})
+        </label>
+        <select
+          id="destination-point-select"
+          value={selectedPointId}
+          onChange={(event) => setSelectedPointId(event.target.value)}
+          className="min-h-[48px] w-full rounded-md border border-cmd-steel bg-cmd-ivory px-3 text-[16px] text-ink-primary focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy"
+        >
+          <option value="">Posko Zona Hijau Terdekat</option>
+          {visiblePoints.map((point) => (
+            <option key={point.id} value={point.id}>
+              {point.name}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {!isLoggedIn ? (
+        <div className="rounded-md border border-cmd-steel bg-cmd-ivory p-3 space-y-2">
+          <p className="text-[14px] text-ink-primary">
+            Masuk terlebih dahulu untuk menghitung rute evakuasi dari lokasi Anda ke zona aman.
+          </p>
+          {onOpenAuth ? (
+            <button
+              type="button"
+              onClick={onOpenAuth}
+              className="inline-flex min-h-[48px] w-full items-center justify-center rounded-md bg-cmd-navy px-4 text-[16px] font-bold text-cmd-ivory hover:opacity-90"
+            >
+              Masuk Akun Pandu
+            </button>
+          ) : null}
         </div>
       ) : (
-        <p className="text-[14px] text-ink-muted">
-          Tujuan: titik otomatis di luar KRB III, mengarah menjauhi puncak.
-        </p>
+        <button
+          type="button"
+          disabled={isOffline || routeLoading}
+          onClick={() => void handleSearchRoutes()}
+          className={`inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md px-4 text-[16px] font-bold transition-opacity duration-150 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
+            isOffline
+              ? 'cursor-not-allowed border border-dashed border-cmd-steel bg-cmd-ivory text-ink-muted opacity-70'
+              : 'bg-cmd-navy text-cmd-ivory hover:opacity-90 disabled:opacity-60'
+          }`}
+        >
+          <Navigation className="h-5 w-5" aria-hidden="true" />
+          <span>
+            {routeLoading ? 'Mengevaluasi Rute...' : 'Cari Rute Evakuasi'}
+          </span>
+        </button>
       )}
 
-      <button
-        type="button"
-        disabled={isOffline || routeLoading}
-        onClick={() => void handleSearchRoutes()}
-        className={`inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-md px-4 text-[16px] font-bold transition-opacity duration-150 focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy ${
-          isOffline
-            ? 'cursor-not-allowed border border-dashed border-cmd-steel bg-cmd-ivory text-ink-muted opacity-70'
-            : 'bg-cmd-navy text-cmd-ivory hover:opacity-90 disabled:opacity-60'
-        }`}
-      >
-        <Navigation className="h-5 w-5" aria-hidden="true" />
-        <span>
-          {routeLoading ? 'Mengevaluasi Rute...' : 'Cari Rute Evakuasi'}
-        </span>
-      </button>
+      {isSarOrAdmin ? (
+        <div className="rounded-lg border border-cmd-steel bg-cmd-ivory p-3">
+          <button
+            type="button"
+            aria-expanded={sarRouteFormOpen}
+            onClick={() => setSarRouteFormOpen((prev) => !prev)}
+            className="inline-flex min-h-[48px] w-full items-center justify-between gap-2 rounded-md px-2 text-[15px] font-bold text-ink-primary focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-cmd-navy"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Plus className="h-5 w-5 text-cmd-navy" aria-hidden="true" />
+              <span>Buat Jalur Evakuasi (Tim SAR)</span>
+            </span>
+            {sarRouteFormOpen ? (
+              <ChevronUp className="h-5 w-5" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-5 w-5" aria-hidden="true" />
+            )}
+          </button>
+
+          {sarRouteSuccess ? (
+            <div
+              role="status"
+              className="mt-2 rounded-md border border-safe-emerald bg-cmd-well p-2.5 text-[13px] text-ink-primary"
+            >
+              {sarRouteSuccess}
+            </div>
+          ) : null}
+
+          {sarRouteFormOpen ? (
+            <form
+              onSubmit={handleCreateSarRoute}
+              className="mt-3 space-y-3 border-t border-cmd-steel pt-3"
+            >
+              <div>
+                <label htmlFor="sar-route-name" className="mb-1 block text-[14px] text-ink-muted">
+                  Nama Jalur Evakuasi
+                </label>
+                <input
+                  id="sar-route-name"
+                  type="text"
+                  required
+                  value={newRouteName}
+                  onChange={(e) => setNewRouteName(e.target.value)}
+                  placeholder={`Jalur Aman ${activeVolcano?.name ?? 'Gunung'}`}
+                  className="min-h-[44px] w-full rounded-md border border-cmd-steel bg-cmd-well px-3 text-[15px] text-ink-primary"
+                />
+              </div>
+              <div>
+                <label htmlFor="sar-route-dest" className="mb-1 block text-[14px] text-ink-muted">
+                  Posko Tujuan Zona Hijau
+                </label>
+                <select
+                  id="sar-route-dest"
+                  value={newRouteDestId}
+                  onChange={(e) => setNewRouteDestId(e.target.value)}
+                  className="min-h-[44px] w-full rounded-md border border-cmd-steel bg-cmd-well px-3 text-[15px] text-ink-primary"
+                >
+                  {visiblePoints.map((pt) => (
+                    <option key={pt.id} value={pt.id}>
+                      {pt.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="sar-route-mode" className="mb-1 block text-[14px] text-ink-muted">
+                  Moda Rute
+                </label>
+                <select
+                  id="sar-route-mode"
+                  value={newRouteMode}
+                  onChange={(e) => setNewRouteMode(e.target.value as TravelMode)}
+                  className="min-h-[44px] w-full rounded-md border border-cmd-steel bg-cmd-well px-3 text-[15px] text-ink-primary"
+                >
+                  <option value="driving">Kendaraan</option>
+                  <option value="walking">Jalan Kaki</option>
+                </select>
+              </div>
+              <button
+                type="submit"
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-md bg-cmd-navy px-4 text-[15px] font-bold text-cmd-ivory hover:opacity-90"
+              >
+                Simpan Jalur Evakuasi
+              </button>
+            </form>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Hasil pencarian rute aman */}
       <section
@@ -1069,7 +1224,7 @@ export function EvacuationPage({
         ) : null}
       </div>
 
-      {isSar ? (
+      {isSarOrAdmin ? (
         <div className="rounded-lg border border-cmd-steel bg-cmd-ivory p-3">
           <button
             type="button"
@@ -1203,18 +1358,7 @@ export function EvacuationPage({
         </div>
       ) : null}
 
-      {activeVolcanoCode !== 'MER' ? (
-        <div
-          role="status"
-          className="rounded-md border border-hazard-yellow bg-cmd-ivory p-3 text-[14px] text-ink-primary"
-        >
-          <p>
-            Titik evakuasi terverifikasi petugas baru tersedia untuk Merapi.
-            Untuk {activeVolcano?.name ?? 'gunung ini'}, gunakan rute otomatis
-            ke luar KRB III dan ikuti arahan BPBD/PVMBG setempat.
-          </p>
-        </div>
-      ) : pointsState.loading ? (
+      {activeVolcanoCode === 'MER' && pointsState.loading ? (
         <p className="py-4 text-[16px] text-ink-muted">
           Memuat daftar titik evakuasi...
         </p>
@@ -1288,14 +1432,13 @@ export function EvacuationPage({
       >
         <header className="border-b border-cmd-steel p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-[24px] font-bold text-ink-primary">
-              Evakuasi Aman
+            <h1 className="text-[22px] font-bold text-ink-primary">
+              Evakuasi {activeVolcano?.name ?? 'Gunung Api'}
             </h1>
+            <span className="rounded-md bg-cmd-navy px-2 py-0.5 text-[12px] font-mono font-bold text-cmd-ivory">
+              {magmaStatusLabel}
+            </span>
           </div>
-          <p className="mt-2 text-[14px] text-ink-muted">
-            Pandu bukan kanal peringatan resmi. Ikuti arahan BPBD, PVMBG, dan
-            petugas setempat.
-          </p>
 
           <div
             role="tablist"
@@ -1351,7 +1494,6 @@ export function EvacuationPage({
           zones={displayZones}
           routes={mapRoutes}
           markers={mapMarkers}
-          onPick={isPickingOnMap ? handleMapPick : undefined}
           isSimulated={isSimulationData}
           sourceLabel={
             isAutomaticResult
@@ -1370,15 +1512,6 @@ export function EvacuationPage({
           className="h-full w-full"
         />
 
-        {isPickingOnMap ? (
-          <div
-            role="status"
-            className="absolute left-1/2 top-3 z-20 -translate-x-1/2 rounded-md border-2 border-cmd-navy bg-cmd-ivory px-3 py-2 text-[14px] text-ink-primary"
-          >
-            Ketuk lokasi pada peta untuk menetapkan titik asal
-          </div>
-        ) : null}
-
         {/* Mobile Floating Popup (< lg, 375 px) dengan 2 tab di dalamnya */}
         <div className="lg:hidden pointer-events-none absolute inset-x-3 bottom-[76px] z-20 flex flex-col items-end gap-2">
           {mobileSheet !== 'closed' ? (
@@ -1390,11 +1523,10 @@ export function EvacuationPage({
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h1 className="text-[18px] font-bold text-ink-primary leading-tight">
-                      Evakuasi Aman
+                      Evakuasi {activeVolcano?.name ?? 'Aman'}
                     </h1>
-                    <p className="mt-1 text-[13px] text-ink-muted leading-snug">
-                      Pandu bukan kanal peringatan resmi. Ikuti arahan BPBD, PVMBG, dan
-                      petugas setempat.
+                    <p className="mt-0.5 text-[13px] font-bold text-cmd-navy leading-snug">
+                      {magmaStatusLabel}
                     </p>
                   </div>
                   <button
