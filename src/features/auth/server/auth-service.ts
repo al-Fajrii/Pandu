@@ -321,6 +321,7 @@ export async function loginUser(
 
 export async function logoutUser(store: AuthStore = dexieAuthStore): Promise<void> {
   if (store === dexieAuthStore) {
+    const cachedUser = readCachedServerUser();
     try {
       await tryServerAuth<{ loggedOut: boolean }>('/api/auth/logout', {
         method: 'POST',
@@ -328,10 +329,50 @@ export async function logoutUser(store: AuthStore = dexieAuthStore): Promise<voi
     } catch {
       // Abaikan error jaringan saat keluar di mode offline
     }
+    if (typeof window !== 'undefined' && cachedUser?.id) {
+      try {
+        const raw = window.localStorage.getItem('pandu_local_user_locations_v1');
+        if (raw) {
+          const list = JSON.parse(raw) as Array<{ id?: string; userId?: string }>;
+          if (Array.isArray(list)) {
+            window.localStorage.setItem(
+              'pandu_local_user_locations_v1',
+              JSON.stringify(
+                list.filter((item) => item.id !== cachedUser.id && item.userId !== cachedUser.id)
+              )
+            );
+          }
+        }
+      } catch {
+        // Abaikan galat penyimpanan lokal
+      }
+    }
     saveCachedServerUser(null);
   }
   const activeId = store.getActiveSessionId();
   if (activeId) {
+    const activeSession = await store.findSessionById(activeId);
+    if (typeof window !== 'undefined' && activeSession?.userId) {
+      try {
+        const raw = window.localStorage.getItem('pandu_local_user_locations_v1');
+        if (raw) {
+          const list = JSON.parse(raw) as Array<{ id?: string; userId?: string }>;
+          if (Array.isArray(list)) {
+            window.localStorage.setItem(
+              'pandu_local_user_locations_v1',
+              JSON.stringify(
+                list.filter(
+                  (item) =>
+                    item.id !== activeSession.userId && item.userId !== activeSession.userId
+                )
+              )
+            );
+          }
+        }
+      } catch {
+        // Abaikan galat penyimpanan lokal
+      }
+    }
     await store.deleteSession(activeId);
     store.setActiveSessionId(null);
   }
