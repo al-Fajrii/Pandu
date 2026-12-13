@@ -1,22 +1,14 @@
-import { ok, AppHttpError } from '../../src/shared/lib/http.ts';
+import { ServerHttpError } from '../_lib/db.mjs';
 import {
   assertSameOrigin,
-  handleApiError,
+  checkServerRateLimit,
+  handleServerApiError,
+  jsonResponse,
+  okPayload,
   parseJsonBody,
   readClientIpKey,
-} from '../routes/_http.ts';
-import { checkServerRateLimit, registerUserInDb } from '../_lib/auth.ts';
-
-function jsonWithCookie(body: unknown, status: number, cookie: string): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'Set-Cookie': cookie,
-    },
-  });
-}
+  registerUserInDb,
+} from '../_lib/auth.mjs';
 
 export async function POST(request: Request): Promise<Response> {
   try {
@@ -26,7 +18,7 @@ export async function POST(request: Request): Promise<Response> {
 
     const body = (await parseJsonBody(request)) as Record<string, unknown> | null;
     if (!body || typeof body !== 'object') {
-      throw new AppHttpError(400, 'BAD_REQUEST', 'Body JSON wajib berupa objek.');
+      throw new ServerHttpError(400, 'BAD_REQUEST', 'Body JSON wajib berupa objek.');
     }
 
     const name = typeof body.name === 'string' ? body.name : '';
@@ -42,8 +34,8 @@ export async function POST(request: Request): Promise<Response> {
       sarInviteCode,
     });
 
-    return jsonWithCookie(ok(user), 201, sessionCookie);
+    return jsonResponse(okPayload(user), 201, { 'Set-Cookie': sessionCookie });
   } catch (err) {
-    return handleApiError(err);
+    return handleServerApiError(err);
   }
 }

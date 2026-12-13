@@ -1,42 +1,16 @@
 import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { AppHttpError } from '../../src/shared/lib/http.ts';
-import { checkRateLimit } from '../../src/shared/lib/rate-limit.ts';
-import { dbQuery, isDatabaseConfigured } from './db.ts';
-
-export type ServerUserRole = 'PUBLIC' | 'SAR';
-
-export interface ServerUser {
-  id: string;
-  name: string;
-  email: string;
-  role: ServerUserRole;
-  createdAt: string;
-}
-
-interface DbUserRow {
-  id: string;
-  name: string;
-  email: string;
-  password_hash: string;
-  role: ServerUserRole;
-  created_at: Date | string;
-}
-
-interface SessionPayload {
-  sub: string;
-  role: ServerUserRole;
-  exp: number;
-}
+import { ServerHttpError, dbQuery, isDatabaseConfigured } from './db.mjs';
 
 const SESSION_COOKIE_NAME = 'pandu_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24;
 const DEV_FALLBACK_SECRET = 'pandu-dev-auth-secret-change-in-prod';
+const memoryBuckets = new Map();
 
-function getAuthSecret(): string {
+function getAuthSecret() {
   const configured = process.env.AUTH_SECRET?.trim();
   if (configured) return configured;
   if (process.env.NODE_ENV === 'production') {
-    throw new AppHttpError(
+    throw new ServerHttpError(
       502,
       'UPSTREAM_ERROR',
       'Konfigurasi keamanan sesi server belum lengkap.'
@@ -45,17 +19,17 @@ function getAuthSecret(): string {
   return DEV_FALLBACK_SECRET;
 }
 
-function getSarInviteCode(): string | undefined {
+function getSarInviteCode() {
   return process.env.SAR_INVITE_CODE?.trim() || undefined;
 }
 
-export function hashServerPassword(password: string): string {
+export function hashServerPassword(password) {
   const salt = randomBytes(16).toString('hex');
   const derived = scryptSync(password, salt, 64).toString('hex');
   return `scrypt:${salt}:${derived}`;
 }
 
-export function verifyServerPassword(password: string, storedHash: string): boolean {
+export function verifyServerPassword(password, storedHash) {
   const parts = storedHash.split(':');
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
   const [, salt, expectedHex] = parts;
@@ -66,16 +40,12 @@ export function verifyServerPassword(password: string, storedHash: string): bool
   return timingSafeEqual(actualBuf, expectedBuf);
 }
 
-function signData(encodedPayload: string, secret: string): string {
+function signData(encodedPayload, secret) {
   return createHmac('sha256', secret).update(encodedPayload).digest('base64url');
 }
 
-export function createSessionToken(
-  userId: string,
-  role: ServerUserRole,
-  nowMs: number = Date.now()
-): string {
-  const payload: SessionPayload = {
+export function createSessionToken(userId, role, nowMs = Date.now()) {
+  const payload = {
     sub: userId,
     role,
     exp: Math.floor(nowMs / 1000) + SESSION_TTL_SECONDS,
@@ -85,16 +55,13 @@ export function createSessionToken(
   return `${encoded}.${sig}`;
 }
 
-export function verifySessionToken(
-  token: string,
-  nowMs: number = Date.now()
-): SessionPayload | null {
+export function verifySessionToken(token, nowMs = Date.now()) {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
   if (!encoded || !sig) return null;
 
-  let expectedSig: string;
+  let expectedSig;
   try {
     expectedSig = signData(encoded, getAuthSecret());
   } catch {
@@ -108,7 +75,7 @@ export function verifySessionToken(
   }
 
   try {
-    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as SessionPayload;
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8'));
     if (!parsed.sub || !parsed.role || typeof parsed.exp !== 'number') return null;
     if (parsed.exp <= Math.floor(nowMs / 1000)) return null;
     return parsed;
@@ -117,7 +84,7 @@ export function verifySessionToken(
   }
 }
 
-export function parseCookieHeader(cookieHeader: string | null, name: string): string | null {
+export function parseCookieHeader(cookieHeader, name) {
   if (!cookieHeader) return null;
   const pairs = cookieHeader.split(';');
   for (const pair of pairs) {
@@ -131,7 +98,7 @@ export function parseCookieHeader(cookieHeader: string | null, name: string): st
   return null;
 }
 
-export function buildSessionCookie(token: string): string {
+export function buildSessionCookie(token) {
   const isProd = process.env.NODE_ENV === 'production';
   const parts = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
@@ -144,7 +111,7 @@ export function buildSessionCookie(token: string): string {
   return parts.join('; ');
 }
 
-export function buildClearSessionCookie(): string {
+export function buildClearSessionCookie() {
   const isProd = process.env.NODE_ENV === 'production';
   const parts = [
     `${SESSION_COOKIE_NAME}=`,
@@ -157,7 +124,7 @@ export function buildClearSessionCookie(): string {
   return parts.join('; ');
 }
 
-function mapUserRow(row: DbUserRow): ServerUser {
+function mapUserRow(row) {
   return {
     id: row.id,
     name: row.name,
@@ -170,20 +137,27 @@ function mapUserRow(row: DbUserRow): ServerUser {
   };
 }
 
-export async function checkServerRateLimit(
-  key: string,
-  limit: number,
-  windowMs: number,
-  nowMs: number = Date.now()
-): Promise<void> {
+export async function checkServerRateLimit(key, limit, windowMs, nowMs = Date.now()) {
   if (!isDatabaseConfigured()) {
-    checkRateLimit(key, limit, windowMs, nowMs);
+    const existing = memoryBuckets.get(key);
+    if (!existing || existing.expiresAt <= nowMs) {
+      memoryBuckets.set(key, { count: 1, expiresAt: nowMs + windowMs });
+      return;
+    }
+    if (existing.count >= limit) {
+      throw new ServerHttpError(
+        429,
+        'RATE_LIMITED',
+        'Terlalu banyak permintaan. Tunggu beberapa saat sebelum mencoba lagi.'
+      );
+    }
+    existing.count += 1;
     return;
   }
 
   const expiresAt = new Date(nowMs + windowMs);
   const nowDate = new Date(nowMs);
-  const result = await dbQuery<{ count: number }>(
+  const result = await dbQuery(
     `INSERT INTO rate_limit_buckets (key, count, expires_at)
      VALUES ($1, 1, $2)
      ON CONFLICT (key) DO UPDATE
@@ -201,7 +175,7 @@ export async function checkServerRateLimit(
 
   const count = result.rows[0]?.count ?? 1;
   if (count > limit) {
-    throw new AppHttpError(
+    throw new ServerHttpError(
       429,
       'RATE_LIMITED',
       'Terlalu banyak permintaan. Tunggu beberapa saat sebelum mencoba lagi.'
@@ -209,32 +183,26 @@ export async function checkServerRateLimit(
   }
 }
 
-export async function requireUser(
-  request: Request,
-  options?: {
-    nowMs?: number;
-    findUserById?: (id: string) => Promise<ServerUser | null>;
-  }
-): Promise<ServerUser> {
+export async function requireUser(request, options) {
   const token = parseCookieHeader(request.headers.get('cookie'), SESSION_COOKIE_NAME);
   if (!token) {
-    throw new AppHttpError(401, 'UNAUTHORIZED', 'Autentikasi diperlukan.');
+    throw new ServerHttpError(401, 'UNAUTHORIZED', 'Autentikasi diperlukan.');
   }
 
   const payload = verifySessionToken(token, options?.nowMs);
   if (!payload) {
-    throw new AppHttpError(401, 'UNAUTHORIZED', 'Sesi tidak valid atau sudah berakhir.');
+    throw new ServerHttpError(401, 'UNAUTHORIZED', 'Sesi tidak valid atau sudah berakhir.');
   }
 
   if (options?.findUserById) {
     const user = await options.findUserById(payload.sub);
     if (!user) {
-      throw new AppHttpError(401, 'UNAUTHORIZED', 'Akun pengguna tidak ditemukan.');
+      throw new ServerHttpError(401, 'UNAUTHORIZED', 'Akun pengguna tidak ditemukan.');
     }
     return user;
   }
 
-  const res = await dbQuery<DbUserRow>(
+  const res = await dbQuery(
     `SELECT id, name, email, password_hash, role, created_at
      FROM users
      WHERE id = $1
@@ -244,22 +212,15 @@ export async function requireUser(
 
   const row = res.rows[0];
   if (!row) {
-    throw new AppHttpError(401, 'UNAUTHORIZED', 'Akun pengguna tidak ditemukan.');
+    throw new ServerHttpError(401, 'UNAUTHORIZED', 'Akun pengguna tidak ditemukan.');
   }
   return mapUserRow(row);
 }
 
-export async function requireRole(
-  request: Request,
-  requiredRole: ServerUserRole,
-  options?: {
-    nowMs?: number;
-    findUserById?: (id: string) => Promise<ServerUser | null>;
-  }
-): Promise<ServerUser> {
+export async function requireRole(request, requiredRole, options) {
   const user = await requireUser(request, options);
   if (user.role !== requiredRole) {
-    throw new AppHttpError(
+    throw new ServerHttpError(
       403,
       'FORBIDDEN',
       'Aksi ini hanya dapat dilakukan oleh petugas SAR terverifikasi.'
@@ -268,46 +229,41 @@ export async function requireRole(
   return user;
 }
 
-export async function registerUserInDb(input: {
-  name: string;
-  email: string;
-  password: string;
-  sarInviteCode?: string;
-}): Promise<{ user: ServerUser; sessionCookie: string }> {
+export async function registerUserInDb(input) {
   const name = input.name.trim();
   if (name.length < 1 || name.length > 80) {
-    throw new AppHttpError(400, 'BAD_REQUEST', 'Nama wajib diisi (1 sampai 80 karakter).');
+    throw new ServerHttpError(400, 'BAD_REQUEST', 'Nama wajib diisi (1 sampai 80 karakter).');
   }
 
   const email = input.email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new AppHttpError(400, 'BAD_REQUEST', 'Format email tidak valid.');
+    throw new ServerHttpError(400, 'BAD_REQUEST', 'Format email tidak valid.');
   }
 
   if (input.password.length < 8) {
-    throw new AppHttpError(400, 'BAD_REQUEST', 'Kata sandi minimal 8 karakter.');
+    throw new ServerHttpError(400, 'BAD_REQUEST', 'Kata sandi minimal 8 karakter.');
   }
 
   const invite = input.sarInviteCode?.trim() ?? '';
-  let role: ServerUserRole = 'PUBLIC';
+  let role = 'PUBLIC';
   if (invite.length > 0) {
     const expectedInvite = getSarInviteCode();
     if (!expectedInvite || invite !== expectedInvite) {
-      throw new AppHttpError(422, 'UNPROCESSABLE_ENTITY', 'Kode undangan SAR tidak valid.');
+      throw new ServerHttpError(422, 'UNPROCESSABLE_ENTITY', 'Kode undangan SAR tidak valid.');
     }
     role = 'SAR';
   }
 
-  const existing = await dbQuery<{ id: string }>(
+  const existing = await dbQuery(
     'SELECT id FROM users WHERE email = $1 LIMIT 1',
     [email]
   );
   if (existing.rows.length > 0) {
-    throw new AppHttpError(409, 'CONFLICT', 'Email sudah terdaftar.');
+    throw new ServerHttpError(409, 'CONFLICT', 'Email sudah terdaftar.');
   }
 
   const passwordHash = hashServerPassword(input.password);
-  const inserted = await dbQuery<DbUserRow>(
+  const inserted = await dbQuery(
     `INSERT INTO users (name, email, password_hash, role)
      VALUES ($1, $2, $3, $4)
      RETURNING id, name, email, password_hash, role, created_at`,
@@ -319,16 +275,13 @@ export async function registerUserInDb(input: {
   return { user, sessionCookie: buildSessionCookie(token) };
 }
 
-export async function loginUserInDb(input: {
-  email: string;
-  password: string;
-}): Promise<{ user: ServerUser; sessionCookie: string }> {
+export async function loginUserInDb(input) {
   const email = input.email.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new AppHttpError(400, 'BAD_REQUEST', 'Format email tidak valid.');
+    throw new ServerHttpError(400, 'BAD_REQUEST', 'Format email tidak valid.');
   }
 
-  const res = await dbQuery<DbUserRow>(
+  const res = await dbQuery(
     `SELECT id, name, email, password_hash, role, created_at
      FROM users
      WHERE email = $1
@@ -338,10 +291,66 @@ export async function loginUserInDb(input: {
 
   const row = res.rows[0];
   if (!row || !verifyServerPassword(input.password, row.password_hash)) {
-    throw new AppHttpError(401, 'UNAUTHORIZED', 'Email atau kata sandi salah.');
+    throw new ServerHttpError(401, 'UNAUTHORIZED', 'Email atau kata sandi salah.');
   }
 
   const user = mapUserRow(row);
   const token = createSessionToken(user.id, user.role);
   return { user, sessionCookie: buildSessionCookie(token) };
+}
+
+export function jsonResponse(body, status, extraHeaders = {}) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...extraHeaders,
+    },
+  });
+}
+
+export function okPayload(data) {
+  return { data, serverTime: new Date().toISOString() };
+}
+
+export function assertSameOrigin(request) {
+  const originHeader = request.headers.get('origin');
+  if (!originHeader) return;
+  let expectedOrigin;
+  try {
+    expectedOrigin = new URL(request.url).origin;
+  } catch {
+    throw new ServerHttpError(403, 'FORBIDDEN', 'Origin permintaan tidak valid.');
+  }
+  if (originHeader !== expectedOrigin) {
+    throw new ServerHttpError(403, 'FORBIDDEN', 'Origin permintaan tidak diizinkan.');
+  }
+}
+
+export function readClientIpKey(request) {
+  const forwarded = request.headers.get('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return request.headers.get('x-real-ip')?.trim() || 'anonymous';
+}
+
+export async function parseJsonBody(request) {
+  try {
+    return await request.json();
+  } catch {
+    throw new ServerHttpError(400, 'BAD_REQUEST', 'Body JSON tidak valid.');
+  }
+}
+
+export function handleServerApiError(err) {
+  if (err instanceof ServerHttpError) {
+    return jsonResponse({ error: { code: err.code, message: err.message } }, err.status);
+  }
+  return jsonResponse(
+    { error: { code: 'UPSTREAM_ERROR', message: 'Terjadi kesalahan pada layanan Pandu.' } },
+    502
+  );
 }

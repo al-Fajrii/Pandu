@@ -8,9 +8,8 @@ import {
   requireUser,
   verifyServerPassword,
   verifySessionToken,
-  type ServerUser,
-} from '../../../api/_lib/auth.ts';
-import { AppHttpError } from '../../../src/shared/lib/http.ts';
+} from '../../../api/_lib/auth.mjs';
+import { ServerHttpError } from '../../../api/_lib/db.mjs';
 
 test('Server password hashing and scrypt verification work securely', () => {
   const hash = hashServerPassword('rahasia-sar-123');
@@ -40,14 +39,14 @@ test('Server session token signs, verifies, and rejects tampering or expiry', ()
 
 test('Server requireUser & requireRole("SAR") enforce 401 and 403', async () => {
   const now = Date.now();
-  const publicUser: ServerUser = {
+  const publicUser = {
     id: 'u-pub-1',
     name: 'Warga',
     email: 'warga@example.com',
     role: 'PUBLIC',
     createdAt: new Date(now).toISOString(),
   };
-  const sarUser: ServerUser = {
+  const sarUser = {
     id: 'u-sar-1',
     name: 'Petugas SAR',
     email: 'sar@example.com',
@@ -65,7 +64,7 @@ test('Server requireUser & requireRole("SAR") enforce 401 and 403', async () => 
   const guestReq = new Request('https://pandu.example/api/me');
   await assert.rejects(
     () => requireUser(guestReq, { nowMs: now, findUserById }),
-    (err: unknown) => err instanceof AppHttpError && err.status === 401
+    (err: unknown) => err instanceof ServerHttpError && err.status === 401
   );
 
   // PUBLIC user -> requireUser passes, requireRole('SAR') throws 403
@@ -78,7 +77,7 @@ test('Server requireUser & requireRole("SAR") enforce 401 and 403', async () => 
 
   await assert.rejects(
     () => requireRole(publicReq, 'SAR', { nowMs: now, findUserById }),
-    (err: unknown) => err instanceof AppHttpError && err.status === 403 && err.code === 'FORBIDDEN'
+    (err: unknown) => err instanceof ServerHttpError && err.status === 403 && err.code === 'FORBIDDEN'
   );
 
   // SAR user -> requireRole('SAR') passes
